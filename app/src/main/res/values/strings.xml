@@ -15,4 +15,26 @@
     <string name="status_checking_description">正在检查设备…</string>
     <string name="no_root_message">助手不可用。Magisk 还没有事先授权 %1$s。请在 Superuser 页授权后再打开。</string>
     <string name="selinux_not_enforcing_message">助手不可用。SELinux 不是 Enforcing。助手不会更改它。</string>
+
+    <string name="open_settings">设置</string>
+    <string name="title_settings">设置</string>
+    <string name="title_log">本机日志</string>
+    <string name="section_local_log">本机日志</string>
+    <string name="section_task">任务</string>
+    <string name="section_data">数据</string>
+    <string name="action_view_log">查看日志</string>
+    <string name="action_clear_log">清空日志</string>
+    <string name="action_stop_task">停止当前任务</string>
+    <string name="action_delete_data">删除本机数据</string>
+    <string name="action_confirm">确定</string>
+    <string name="action_cancel">取消</string>
+    <string name="status_log_cleared">日志已清空。</string>
+    <string name="status_log_clear_failed">清空未完成。</string>
+    <string name="status_stop_idle">没有正在执行的任务。</string>
+    <string name="status_stop_requested">已请求停止：%1$s。</string>
+    <string name="status_data_deleted">本机数据已删除。</string>
+    <string name="status_data_delete_failed">删除未完成。</string>
+    <string name="confirm_clear_log">将删除全部本机日志，且不能撤销。</string>
+    <string name="confirm_delete_data">将删除 API 密钥、本机日志和已验证说法，且不能撤销。不会卸载应用，也不会撤销 Magisk 授权。</string>
+    <string name="log_empty">还没有日志。</string>
 </resources>
