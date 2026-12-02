@@ -1,4 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AutoDroid</string>
+
+    <string name="label_device_status">设备状态</string>
+    <string name="label_root">root</string>
+    <string name="label_selinux">SELinux</string>
+
+    <string name="status_checking">检查中…</string>
+    <string name="status_available">可用</string>
+    <string name="status_unavailable">不可用</string>
+    <string name="status_unchecked">未检查</string>
+    <string name="status_enforcing">Enforcing</string>
+
+    <string name="status_checking_description">正在检查设备…</string>
+    <string name="no_root_message">助手不可用。Magisk 还没有事先授权 %1$s。请在 Superuser 页授权后再打开。</string>
+    <string name="selinux_not_enforcing_message">助手不可用。SELinux 不是 Enforcing。助手不会更改它。</string>
 </resources>
