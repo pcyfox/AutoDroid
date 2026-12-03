@@ -17,7 +17,7 @@ PR5 的安全闸是观察和使用之间的唯一门。PR4 产生 `Observation`�
 - 当前 JVM 测试用 JUnit 4 和 `runBlocking`，没有 Robolectric。安全闸只读 `ScreenNode` 的字段，不碰 Android 类，也不读 `Bounds`，所以每条分支都能在 JVM 上用合成节点测。
 - 设备事实来自架构 2026-12-01 的测量：亮屏锁屏 dump 全部属于 `com.android.systemui`，含有 `element:lockscreen`；解锁后的 launcher 只有 `bitpit.launcher`，没有 SystemUI 节点，也没有这个 id；锁屏树含 `notification_stack_scroller`、`expandableNotificationRow`、`android:id/title`、`android:id/text`；息屏是 14 个无文字节点；本机最长列表页 112 个节点。
 
-PR4 的 `Observation`、`ScreenNode` 和 `isHollow` 以 PR4 计划为准，本 Plan 不复制屏幕模型。`ScreenNode.bounds` 在 PR4 里用纯 Kotlin 的 `Bounds` 承载，那是 PR4 的草稿决定；安全闸不读 `bounds`，PR4 最终用 `Bounds` 还是 `android.graphics.Rect` 都不影响本 PR。PR5 实现前先合 PR4。
+PR4 的 `Observation`、`ScreenNode` 和 `isHollow` 以 PR4 计划为准，本 Plan 不复制屏幕模型。`ScreenNode.bounds` 用 `perception` 的纯 Kotlin `Bounds`；架构 API 段已经统一成这个类型。安全闸不读 `bounds`，所以这个决定不影响本 PR 的判定。PR5 实现前先合 PR4。
 
 PR5 不新增运行时依赖、不申请权限、不加 Activity / service / receiver / provider、不接网络、不接无障碍、不写日志。
 
@@ -318,7 +318,7 @@ JVM 测试任一失败、判定顺序和上表不一致、空壳或通知栏被�
 
 ## 风险与决策
 
-- **PR4 未实现，类型是草稿。** `Observation`、`ScreenNode` 和 `isHollow` 以 PR4 计划为准。PR4 改字段名或把 `isHollow` 换成别的写法时，PR5 跟着改，不复制一份屏幕模型。`Bounds` 是 PR4 的落地类型，安全闸不读它，PR4 的 `Bounds` / `Rect` 决定与本 PR 无关。实现顺序是先合 PR4，再合 PR5。
+- **PR4 未实现，类型以 PR4 计划为准。** `Observation`、`ScreenNode` 和 `isHollow` 以 PR4 计划为准。PR4 改字段名或把 `isHollow` 换成别的写法时，PR5 跟着改，不复制一份屏幕模型。`ScreenNode.bounds` 已定为 `perception.Bounds`；安全闸不读它。实现顺序是先合 PR4，再合 PR5。
 - **`NodeLimit` 的位置。** 放在判定最后，理由是它挡的是本来会交给模型的大列表；已经因锁屏、密码或支付被拒的观察报更具体的原因。架构的判定顺序没有写 `NodeLimit` 的位置，这条是本 Plan 的解释，需 Owner 确认。
 - **节点上限的数值。** 200 是架构给的数，边界是严格大于。本机最长列表页 112 个节点，留了约 1.8 倍余量；PR4 实现时的设备观察会给出真实节点数，如果已验证的界面超过 200，先调高再合并，不截断列表。调整数值不需要改判定顺序。
 - **密码和支付同屏。** 返回 `SensitivePassword`。架构的句子是「再看密码属性和支付字样」，没有明确先后；这条 tie-break 需 Owner 确认。两者都是停止，不上传，差别只在界面和日志里的原因名。

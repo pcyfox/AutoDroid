@@ -15,14 +15,14 @@ PR13 是第二档的核心：第一次把 `Observation`、`SafetyGate`、`Comman
 - Pixel 8（shiba），系统 `CP3A.261005.005`，Android 17 / SDK 37，SELinux `Enforcing`；root 域是 `u:r:magisk:s0`。
 - dump 一次 2.4–3.5 秒；`input keyevent` 0.1 秒量级。模型往返在本机还没测；PR12 的真实请求 spike 尚未执行。不能把评估里的 1–3 秒写进界面、注释或超时。
 - 任务前台服务按 `specialUse` 在本机 `startForeground` 是否成功还没有验证；失败则这一档不算完成，不用另一个类型碰运气。
-- Android 13 以后通知栏权限会影响通知是否出现在抽屉里。架构的权限清单只列网络、`FOREGROUND_SERVICE`、无障碍和第二档的 `FOREGROUND_SERVICE_SPECIAL_USE`，没有 `POST_NOTIFICATIONS`；这条在本 Plan 里按「不申请、只用系统设置判断通知是否可用」处理，并列入风险。
+- Android 13 以后通知栏权限会影响通知是否出现在抽屉里。架构的权限清单在第二档加入 `POST_NOTIFICATIONS`；本 Plan 声明该权限，在任务页第一次显示云端入口前请求一次，未授予时 `NotificationStopUnavailable`，入口不出现。
 
 PR13 不新增运行时依赖，不接 `openai-client`，不新增工具、任务状态或停止原因以外的枚举成员，不改 `ScreenNode`、`SafetyGate` 的判定和命令目录。没有远程开关；回滚仍是停止任务、删除本机数据、卸载应用。
 
 ## 核心目标
 
 1. 建立八个工具的网关和完整云端循环：首轮观察作为 seed 工具结果，模型每轮必须恰好返回一个工具调用；动作后按界面类型复查，亮度和音量不复查；错误文本只回传一次，同一失败第二次停止；观察 27、动作 25、请求 25 按边界计数，`done` 的收尾读取单独保留；停止时关 shell、取消模型请求并只写一个终态。
-2. 加第二档任务前台服务：`specialUse` 类型、`FOREGROUND_SERVICE_SPECIAL_USE` 权限、通知栏停止按钮，不含麦克风。云端入口只在密钥已保存、无障碍已确认、通知栏停止可用时出现；通知栏停止不可用之前，云端循环不作为可运行任务暴露。
+2. 加第二档任务前台服务：`specialUse` 类型、`FOREGROUND_SERVICE_SPECIAL_USE` 权限、`POST_NOTIFICATIONS` 权限、通知栏停止按钮，不含麦克风。云端入口只在密钥已保存、无障碍已确认、通知权限已授予且通知栏停止可用时出现；通知栏停止不可用之前，云端循环不作为可运行任务暴露。
 
 ## 核心设计
 
@@ -320,6 +320,7 @@ enum class SecondFailureStop { RepeatedFailure, NodeIdExpired, AppNotVerified }
 ```xml
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
 <service
     android:name=".task.TaskForegroundService"
@@ -332,7 +333,7 @@ enum class SecondFailureStop { RepeatedFailure, NodeIdExpired, AppNotVerified }
 </service>
 ```
 
-- 不加麦克风权限、`FOREGROUND_SERVICE_MICROPHONE`、`RECORD_AUDIO`、`POST_NOTIFICATIONS`、receiver 或 provider。
+- 不加麦克风权限、`FOREGROUND_SERVICE_MICROPHONE`、`RECORD_AUDIO`、receiver 或 provider。`POST_NOTIFICATIONS` 只用于任务通知和通知栏停止，不是麦克风或语音权限。
 - `INTERNET` 由 PR12 加；本 PR 不重复。
 - `specialUse` 类型和 `FOREGROUND_SERVICE_SPECIAL_USE` 是架构第二档的明确要求；`startForeground` 成功后类型固定，不做运行时切换。
 
@@ -353,12 +354,12 @@ enum class SecondFailureStop { RepeatedFailure, NodeIdExpired, AppNotVerified }
 2. `TaskForegroundService.onStartCommand` 在返回前调用 `startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)`。
 3. 成功时状态置为 `Ready`；控制器在 5 秒内等到 `Ready` 才让任务继续。
 4. `startForeground` 抛 `ForegroundServiceStartNotAllowedException`、`SecurityException` 或其他运行时异常时，状态置为 `Unavailable`，`stopSelf()`，不换类型重试。控制器返回 false，`TaskEngine.start` 返回 null，不分配任务、不写终态日志、不上传句子；任务页显示「通知栏停止不可用，任务未开始。」。
-5. 服务在任务终态后由 `TaskForegroundController.stop()` 停止；`stop` 幂等。
+5. 服务在任务终态后由 `TaskForegroundController.stop()` 停止；`stop` 幂等。PR15 在悬浮球开启时扩展控制器，任务终态后不停止而回到空闲悬浮球模式；这是 PR15 的改动，不改变本 PR 的默认路径。
 
 - PR13 之后所有任务（包括本地 WLAN 过程）都在前台服务里跑；这是第二档「任务跑起来就前台服务」的落地。第一档「没有前台服务」只是当时的交付边界，不是永久规则。
 - 服务只用于任务通知和停止，不持有 shell、不生成观察、不发模型请求。
-- 通知栏停止的可用性由三件事共同决定：服务声明和权限正确、`startForeground` 成功、系统通知开关和渠道没有关闭。前两项在服务启动时验证，第三项在云端入口判定。
-- 通知开关或渠道被关闭时，云端入口不出现；本地任务仍可运行，任务页的停止按钮仍可用。`POST_NOTIFICATIONS` 不在架构权限清单里，本 PR 不申请；若设备实测表明不声明它时 FGS 通知在抽屉里没有停止按钮，需要 Owner 决定补权限，这属于架构修改。
+- 通知栏停止的可用性由四件事共同决定：服务声明和权限正确、`startForeground` 成功、`POST_NOTIFICATIONS` 已授予、系统通知开关和渠道没有关闭。前两项在服务启动时验证，后两项在云端入口判定。
+- 通知权限、通知开关或渠道任一不可用时，云端入口不出现；本地任务仍可运行，任务页的停止按钮仍可用。`POST_NOTIFICATIONS` 由本 PR 声明；`TaskActivity` 在第二档第一次打开时请求一次，拒绝后按 `NotificationStopUnavailable` 处理，不反复弹框、不跳系统设置。
 
 ### 云端入口
 
@@ -375,12 +376,12 @@ fun cloudEntryBlocker(
 ): CloudEntryBlocker?
 ```
 
-判定顺序固定：密钥未保存 → `KeyMissing`；无障碍不是 `Confirmed` → `A11yUnconfirmed`；通知关闭或渠道被挡 → `NotificationStopUnavailable`；否则返回 null（可用）。
+判定顺序固定：密钥未保存 → `KeyMissing`；无障碍不是 `Confirmed` → `A11yUnconfirmed`；通知权限未授予、通知关闭或渠道被挡 → `NotificationStopUnavailable`；否则返回 null（可用）。`notificationsEnabled` 在权限未授予时为 false。
 
 - 任务页的云端入口（PR14 起）只在 `cloudEntryBlocker` 为 null 时出现，不是置灰；PR13 不新增自由文本输入或云端任务列表，五条固定任务由 PR14 登记并通过同一个 `TaskEngine.start` 入口。PR13 的云端循环由 JVM 测试驱动；仪器测试只覆盖服务和通知，不使用真实模型，也不另开 debug 界面。
 - `TaskEngine.start` 在分配任务序号之前做本地说法匹配；命中本地过程就按 PR7 运行，不检查密钥和无障碍。
 - 未命中且 `KeyMissing`：接受任务，在检查设备和构建号之后写 `Stopped` + `ApiKeyMissing`，不请求模型、不启动云端循环。
-- 未命中且 `A11yUnconfirmed` 或 `NotificationStopUnavailable`：`start` 返回 null，不分配任务、不写日志、不把句子送出手机。架构步骤 5 说「任一为假进入停止」，但没有给无障碍和通知栏停止的原因；本 Plan 不新造原因，按入口不出现处理，这一条需要 Owner 确认。若 Owner 要求终态，必须在架构的停止原因表里加原因，不能借用 `ApiKeyMissing`。
+- 未命中且 `A11yUnconfirmed` 或 `NotificationStopUnavailable`：`start` 返回 null，不分配任务、不写日志、不写终态、不把句子送出手机。架构步骤 5 与本节一致：无障碍或通知栏停止不满足时入口不出现，没有对应的停止原因；不借用 `ApiKeyMissing`，也不新造原因。密钥未保存仍是 `KeyMissing`，按上一条进入 `ApiKeyMissing` 停止。
 - 密钥在任务运行中被清除：`DeepSeekClient.complete` 抛 `ApiKeyMissing`，引擎按 `Stopped` + `ApiKeyMissing` 结束。
 - 无障碍服务在任务运行中断开：`type_text` 返回 `InputChannelUnavailable` 并停止；点击、按键、启动、亮度、音量不走无障碍，不受影响。
 - 通知栏停止不可用之前，不把云端循环暴露成可运行任务；`TaskEngine.start` 先要求前台服务 `Ready`，服务没起来就不分配任务。
@@ -425,6 +426,7 @@ data class Tool(
 - `TaskActivity` 在现有状态、原因和计数下增加「请求次数」「最近一次模型往返」和「完成摘要」；没有模型记录时显示空或「—」，不显示 0 秒。
 - 停止按钮在非终态且非 `Stopping` 时可用，调用 `taskEngine.stop(UserStop)`；任务页和设置页不再直接调 `StopController.request`。
 - 不新增云端按钮、输入框、模型选择、步数滑杆或调试页。PR14 的五条固定任务使用 `TaskEngine.start` 和 `CloudEntry`，不在本 PR 预置。
+- 第二档第一次打开 `TaskActivity` 时，如果 `POST_NOTIFICATIONS` 未授予，先请求一次；拒绝后 `CloudEntry` 返回 `NotificationStopUnavailable`，云端入口不出现。请求只发生一次，不反复弹框、不跳系统设置。
 - 通知栏正文只显示状态，不显示任务句子或摘要；任务页才显示摘要。
 
 ### 启动与线程
@@ -461,7 +463,7 @@ data class Tool(
    - `fun notificationStopAvailable(): Boolean` 判断通知开关和渠道；
    - 构造参数是 `TaskNotificationStatus`、`startService: () -> Unit`、`stopService: () -> Unit`、`NotificationSettings`；`TaskNotificationStatus` 持有进程内 `StateFlow<TaskNotificationState>`，`NotificationSettings` 只有 `notificationsEnabled()` 和 `channelBlocked()`；生产实现用 `Context` 和 `NotificationManager`，JVM 测试用假 lambda 和假设置，状态变化仍由服务写回。
 10. 新建 `task/TaskForegroundService.kt`：渠道、通知、`startForeground`、`ACTION_STOP`、状态文字；`onStartCommand` 只调用控制器/引擎，不碰 shell。
-11. 改 `AndroidManifest.xml` 和 `res/values/strings.xml`：服务、两个权限、`specialUse` 属性、通知渠道/标题/动作/不可用文案；不加麦克风、`POST_NOTIFICATIONS`、receiver 或 provider。
+11. 改 `AndroidManifest.xml` 和 `res/values/strings.xml`：服务、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`POST_NOTIFICATIONS` 三个权限、`specialUse` 属性、通知渠道/标题/动作/不可用文案；不加麦克风、receiver 或 provider。`TaskActivity` 增加一次性的通知权限请求，拒绝后不重复请求。
 12. 改 `task/TaskState.kt`：`TaskTerminal` 加 `summary: String? = null`；`TaskProgress` 加 `requests`、`lastModelMs`。
 13. 改 `task/TaskEngine.kt`：
     - 依赖加 `model`、`toolGateway`、`apiKeyStore`、`a11yConfirmationStore`、`foreground`、`screenText`；
@@ -570,16 +572,16 @@ JVM 测试用假 `ShellRunner` 按顺序写出合成 dump、用 `FakeHttpTranspo
 | --- | --- | --- |
 | 构建与单元测试 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；JVM 测试全部通过；只出现已有的 D8 API 37 警告 |
 | 依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 libsu、协程及其传递依赖；没有 OkHttp、Retrofit、`openai-client`、`security-crypto` |
-| 清单 | `apkanalyzer manifest print`、`aapt2 dump permissions` | 新增 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`INTERNET`（PR12）；一个 `exported=false` 的 `TaskForegroundService`，`foregroundServiceType=specialUse`，`stopWithTask=false`，有 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`；没有麦克风、`POST_NOTIFICATIONS`、receiver、provider；`allowBackup=false` |
+| 清单 | `apkanalyzer manifest print`、`aapt2 dump permissions` | 新增 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`POST_NOTIFICATIONS`、`INTERNET`（PR12）；一个 `exported=false` 的 `TaskForegroundService`，`foregroundServiceType=specialUse`，`stopWithTask=false`，有 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`；没有麦克风、receiver、provider；`allowBackup=false` |
 | `startForeground` | 启动一个任务（本地 WLAN 也可）；`dumpsys activity services com.autodroid.assistant` | 服务 `isForeground=true`，类型是 `specialUse`；没有崩溃；`NotificationManager` 有渠道 `task`、通知 id 1、动作「停止」 |
 | 仪器测试 | `TaskForegroundServiceTest` 启动本地 WLAN 任务，读活动通知并发送停止 action | 任务进入 `Stopped` + `UserStop`；通知消失；服务停止；只写一行终态 |
 | 通知栏停止 | 任务运行中下拉通知栏，按「停止」 | 任务约 1 秒进入 `Stopped` + `UserStop`；通知消失；日志一行终态；之后不再有动作行 |
 | 任务页停止 | 同一任务在任务页按「停止当前任务」 | 与通知栏停止同一个结果；只写一行终态；服务停止 |
 | 设置页停止 | 同一任务在设置页按「停止当前任务」 | 与任务页相同 |
 | 通知内容 | 检查通知标题、正文、动作 | 只有「AutoDroid 任务」、状态名和「停止」；没有任务句子、屏幕文字、摘要、`reasoning_content` |
-| 不可用分支 | 关闭应用通知或挡住渠道，打开任务页 / 调用云端入口 | 云端入口不出现；`CloudEntry` 返回 `NotificationStopUnavailable`；本地过程仍可运行 |
+| 不可用分支 | 拒绝通知权限、关闭应用通知或挡住渠道，打开任务页 / 调用云端入口 | 云端入口不出现；`CloudEntry` 返回 `NotificationStopUnavailable`；本地过程仍可运行；不重复弹权限框 |
 | 服务失败分支 | JVM 用假状态让 `startForeground` 失败；设备上不强行制造 | `TaskEngine.start` 返回 null，不分配任务、不写终态日志；任务页显示「通知栏停止不可用，任务未开始。」；不换 FGS 类型重试 |
-| 云端入口 | 密钥未保存 / 无障碍未确认 / 通知关闭三种状态各看一次 | 云端入口不出现；本地 WLAN 和已验证说法仍可运行；`ApiKeyMissing` 只在运行中密钥被清除或直接调用云端路径时出现 |
+| 云端入口 | 密钥未保存 / 无障碍未确认 / 通知权限拒绝 / 通知关闭四种状态各看一次 | 云端入口不出现；本地 WLAN 和已验证说法仍可运行；`ApiKeyMissing` 只在运行中密钥被清除或直接调用云端路径时出现；通知权限只请求一次 |
 | 计数与摘要 | 跑一条云端任务（instrumentation 或真实密钥） | 任务页的观察/动作/请求次数和日志行数一致；`done` 的摘要只出现在任务页，不在日志和通知 |
 | 日志字段 | 拉 `files/logs/ops.jsonl` | 每行键在 `t`、`task`、`tool`、`arg`、`result`、`ms` 内；`arg` 只有 `node:<id>`、`chars:<n>`、按键名、包名、亮度/音量整数；没有屏幕文字、XML、摘要、reasoning、错误正文 |
 | 服务不持 shell | 代码审查 `TaskForegroundService`、`TaskForegroundController` | 没有 `ShellRunner`、`ScreenDumper`、`DeepSeekClient`、`SafetyGate`；只调 `TaskEngine.stop` 和状态订阅 |
@@ -607,15 +609,15 @@ adb -s <pixel-serial> shell run-as com.autodroid.assistant cat files/logs/ops.js
 
 ### 失败判定
 
-构建或 JVM 测试失败、运行时多出网络或 JSON 库、清单多出麦克风/`POST_NOTIFICATIONS`/receiver/provider、服务不是 `specialUse` 或 `startForeground` 失败、通知没有「停止」动作、通知栏停止没有进入终态、任务页和通知停止写出两行终态、云端循环在通知栏停止可用之前被用户入口暴露、首轮不是四条消息、模型返回 0/2 个调用仍执行、`reasoning_content` 被改写或补 null、`arguments` 被解析成对象、请求带截图、观察上限不是 27（普通 26 加收尾 1）或动作/请求上限不是 25、非 UI 动作后 dump、第一次错误执行了动作、第二次同一失败没有停止、`CommandFailed` 被当成可重试工具错误、日志出现屏幕文字/摘要/reasoning/错误正文、服务持有 shell、PR7 的本地过程或停止回归，任一条出现，PR13 都不算完成。
+构建或 JVM 测试失败、运行时多出网络或 JSON 库、清单多出麦克风/receiver/provider 或缺少 `POST_NOTIFICATIONS`、服务不是 `specialUse` 或 `startForeground` 失败、通知没有「停止」动作、通知栏停止没有进入终态、任务页和通知停止写出两行终态、云端循环在通知栏停止可用之前被用户入口暴露、通知权限拒绝后入口仍出现或反复弹框、首轮不是四条消息、模型返回 0/2 个调用仍执行、`reasoning_content` 被改写或补 null、`arguments` 被解析成对象、请求带截图、观察上限不是 27（普通 26 加收尾 1）或动作/请求上限不是 25、非 UI 动作后 dump、第一次错误执行了动作、第二次同一失败没有停止、`CommandFailed` 被当成可重试工具错误、日志出现屏幕文字/摘要/reasoning/错误正文、服务持有 shell、PR7 的本地过程或停止回归，任一条出现，PR13 都不算完成。
 
 ## 风险与决策
 
 - **PR7 的 `start` 在 `CheckingDevice` 里匹配说法。** PR13 为了在分配任务序号之前判断云端入口，把「加载说法 + 匹配」提前到准入检查；设备、SELinux、构建号和过程执行仍在 `CheckingDevice`。已命中本地过程的行为不变，未命中且入口不可用时 `start` 直接返回 null，不分配任务。PR7 的任务页和测试需要相应调整；这是本 Plan 对 PR7 入口顺序的修改。
 - **PR6 的 `CommandFailed` 映射和架构冲突。** PR6 的表把 `CommandFailed` 归为工具错误、第二次 `RepeatedFailure`；架构「失败语义」写明命令超时和非 0 是当前任务失败。本 Plan 按架构把 `CommandTimeout` / `CommandFailed` 作为 `ToolStop` 失败，PR6 实现时若已经写成可重试，需要在合并 PR13 前改映射。`BrightnessReadInvalid`、`BrightnessModeUnavailable`、`VolumeRangeUnavailable` 是解析/读取错误，仍按工具错误。
-- **`type_text` 的动作后复查可能误判。** 架构把 `type_text` 列入复查，但结构指纹不比较 text；非焦点写入不改变布局时会被误判 `NoScreenChange`。本 Plan 仍做复查观察，但不把指纹比较用于 `type_text`；成功以执行器的 `performAction` 为真加读回一致为准。这偏离了「所有会改界面的动作都用指纹」的字面规则，需要 Owner 确认；若坚持字面规则，只能接受写入成功却停止的结果。
-- **无障碍未确认、通知栏停止不可用没有对应停止原因。** 架构步骤 5 说云端条件任一为假「进入停止」，停止原因表只给密钥未保存 `ApiKeyMissing`。本 Plan 把这两项作为入口不出现，`TaskEngine.start` 返回 null，不分配任务、不上传句子；密钥未保存仍按 `ApiKeyMissing` 停止。若 Owner 要求终态，必须先在架构里加原因，不能借用 `ApiKeyMissing`。
-- **`POST_NOTIFICATIONS` 不在架构权限清单里。** Android 13 以后不授予通知权限时，前台服务通知可能只出现在任务管理器，通知抽屉里没有停止按钮。本 PR 不申请该权限，只检查 `areNotificationsEnabled()` 和渠道；云端入口在通知不可用时关闭，本地任务仍可跑。设备实测如果确认没有停止按钮，需要 Owner 决定补权限并改架构；本 Plan 不静默加。
+- **`type_text` 的动作后复查已按架构执行。** 架构现在明确：`type_text` 仍做复查观察以刷新 text，但不参与结构指纹比较；成功以执行器的 `performAction` 为真加读回一致为准。本 Plan 按这一条实现，不再有「所有会改界面的动作都用指纹」的字面冲突。
+- **无障碍未确认、通知栏停止不可用没有对应停止原因。** 架构步骤 5 已改成：这两项不满足时入口不出现，`start` 返回 null，不分配任务、不写终态、不上传句子；密钥未保存仍按 `ApiKeyMissing` 停止。停止原因表没有新增成员，也不借用 `ApiKeyMissing` 表示无障碍或通知栏停止问题。
+- **`POST_NOTIFICATIONS` 已进架构权限清单。** Android 13 以后不授予通知权限时，前台服务通知可能只出现在任务管理器，通知抽屉里没有停止按钮。本 PR 声明权限，`TaskActivity` 在第二档第一次打开时请求一次；拒绝后 `NotificationStopUnavailable`，云端入口不出现，本地任务仍可跑。请求只发生一次，不反复弹框、不跳系统设置。`areNotificationsEnabled()` 和渠道检查仍保留，覆盖权限已授予但用户关闭通知的情况。
 - **`get_screen` 不直接在网关里 dump。** 网关只校验 `get_screen` 无参数并返回 `ScreenRequested`，由引擎的 `observe()` 做 dump、安全闸、存储、预算和日志。这样只有一条观察路径，符合 PR5 / PR7 的调用顺序；代价是架构图里 `TOOL → PERC` 的边在代码里表现为「网关把读取请求交回引擎」。这是实现落点，不改变工具闭集和行为。
 - **前台服务覆盖所有任务。** PR13 之后本地 WLAN 过程也有通知栏停止；这是第二档「任务跑起来就前台服务」的落地。第一档「没有前台服务」是交付边界，不是永久规则。服务启动失败时任务不开始，不借用其他停止原因。
 - **通知渠道和通知文案是新的实现细节。** 架构只规定 `specialUse`、权限和停止动作，没有规定渠道 id、重要性、标题和小图标。本 Plan 用 `task` 渠道、低重要性、平台小图标；这些不影响安全判定，设备上按通知是否可操作验证。

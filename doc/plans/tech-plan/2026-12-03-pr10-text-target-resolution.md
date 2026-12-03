@@ -301,9 +301,9 @@ adb -s <pixel-serial> shell am start -W -n com.autodroid.assistant/.ui.MainActiv
 ## 风险与决策
 
 - **bounds 精确相等是暂定选择。** 架构只写按 bounds 找回，没有写容差。dump 和无障碍树都来自 `AccessibilityNodeInfo`，本 Plan 先用四边精确相等，避免容差把相邻输入框或列表行误配成同一个。若设备测试发现同一节点在两次读取之间有稳定的 1–2 像素差，先记录实际四边和出现条件，再由 Owner 决定是否加容差；不静默放宽。这条需 Owner 确认。
-- **成功判定用 action true + 读回相等。** 架构没有规定 `type_text` 的成功标准。只看 `performAction` 返回值会把「动作被接受但文本被输入过滤器改掉」当成成功；读回能发现这一类。读回依赖 `AccessibilityNodeInfo.refresh()` 在 `ACTION_SET_TEXT` 后能读到新文本，设备测试要确认标准 `EditText` 和系统设置搜索框都成立。若 Owner 认为读回会在某些输入法或自定义编辑器上误判，可以退回只看 action 返回值，但那会失去唯一的文本结果验证。这条需 Owner 确认。
+- **成功判定用 action true + 读回相等。** 架构现在已经这样规定 `type_text` 的成功标准。只看 `performAction` 返回值会把「动作被接受但文本被输入过滤器改掉」当成成功；读回能发现这一类。读回依赖 `AccessibilityNodeInfo.refresh()` 在 `ACTION_SET_TEXT` 后能读到新文本，设备测试要确认标准 `EditText` 和系统设置搜索框都成立。不再保留「只看 action 返回值」的候选。
 - **多个候选直接停止。** 架构说找回「同一个」节点；两个候选在 id、bounds、text 上完全一致时，应用无法证明哪一个是观察里的那一个。本 Plan 不按焦点、遍历顺序、类名或包名挑，返回 `InputChannelUnavailable`。代价是极少数重叠节点无法写入；换来的是不写错框。这条需 Owner 确认。
-- **`type_text` 的动作后复查可能误判 `NoScreenChange`。** 架构把 `type_text` 列入需要动作后复查的动作，但结构指纹不比较 text；非焦点写入不改变布局时，复查可能看到同一屏而停止。PR10 不做复查，这个冲突留给 PR7 / PR13；建议对 `type_text` 的复查改为使用本次读回结果或不以结构指纹判 `NoScreenChange`。这是架构级待确认项，PR10 不改架构文档。
+- **`type_text` 的动作后复查不参与指纹。** 架构现在明确：`type_text` 仍做复查观察以刷新 text，但不参与结构指纹比较，成功以 action true 加读回一致为准。PR10 不做复查；PR13 按架构实现复查观察，不会把非焦点写入误判成 `NoScreenChange`。
 - **`editable` 有两个来源。** 观察里的 `editable` 由 PR4 的 dump 规则给出（有 `editable` 属性就用，否则按 `EditText` / `AutoCompleteTextView` 类名判断）；无障碍节点用 `AccessibilityNodeInfo.isEditable`。两者不一致时，PR10 返回 `InputChannelUnavailable` 或 `TargetNotEditable`，不会写入非标准可编辑控件。PR10 只承诺标准 `EditText`；WebView、自定义编辑器和只收按键的输入框不在范围内。
 - **不核对前台包名。** 架构的 `type_text` 规则只写 resource-id、bounds 和 text；`tap_node` 才有点击前的前台包校验。resource-id 通常带包名前缀，能挡住跨应用误配；没有 id 的节点只靠 bounds 和 text，如果使用者恰好在观察和执行之间切到另一个应用、同位置又有同文本的空输入框，理论上可能误配。本 Plan 按架构的三字段实现；若 Owner 要求像 `tap_node` 一样加 `packageName` 核对，需要在三个匹配字段之外再加一条并补测试。这条需 Owner 确认。
 - **`refresh()` 后读回的时序没有单独测量。** `ACTION_SET_TEXT` 对标准 `EditText` 是同步设置文本，`refresh()` 应能读到新值；如果设备上出现刷新成功但读回仍旧文本，先记录是哪一个控件，再决定是否需要重新取根节点。本 Plan 不先加轮询或延迟。

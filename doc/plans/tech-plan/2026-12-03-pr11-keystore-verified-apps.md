@@ -250,7 +250,7 @@ class ApiKeyStore(
 ### 边界
 
 - 不实现模型客户端、DeepSeek 请求、云端循环、`RequestingModel` / `ExecutingTool` 的转移；不申请 `INTERNET` 权限。
-- 不新增 `StopReason`，不生产 `ApiKeyMissing`，不改 `TaskEngine`。PR7 的未命中路径仍按它自己的占位停止；PR13 再把云端条件接到 `ApiKeyStore.state` 和 PR8 的无障碍状态上。
+- 不新增 `StopReason`，不生产 `ApiKeyMissing`，不改 `TaskEngine`。PR7 的未命中路径仍按它自己的占位停止；PR13 再把云端条件接到 `ApiKeyStore.state`、PR8 的无障碍状态和通知栏停止可用性上。
 - 不添加云端入口、任务页按钮或设置页的「测试密钥」入口；PR11 的保存不验证密钥是否被 DeepSeek 接受。
 - 不改 `VerifiedApps` 的内容和类型，不做运行时编辑、扫描或 `QUERY_ALL_PACKAGES`；不新增 `<queries>`。
 - 不改 `VerifiedPhrases`、说法文件格式、构建号校验或命令目录。架构 PR11 条目里「说法文件不再存构建号」已经在 PR7 处理，本 PR 不重复。
@@ -431,7 +431,7 @@ adb -s <pixel-serial> logcat -d | grep "sk-test-not-a-real-key"
 - **已验证应用只显示数量，不显示应用名。** PR6 的 `VerifiedApps` 只有包名；显示「时钟」这类名字需要 PR6 同时保存显示名，属于修改 PR6 的清单结构。数量已经能回答「有没有可用目标」，空列表的固定说法按架构显示。若 Owner 要求显示名字，在 PR6 的清单里加 `displayName`，PR11 只渲染，不在界面里硬编码名字。
 - **R15 由 PR6 兜底，PR11 只显示。** 清单为空时助手仍可用，`launch_app` 没有目标，主界面显示固定说法。PR11 不用临时加包名的方式消除这个状态；PR6 合并前必须至少保留一个可用包，PR11 的验收检查安装包里的清单是 1–3 个。
 - **新增应用必须发新 APK。** 清单是安装包内的只读表，没有运行时写入、界面编辑、扫描全部应用或 `QUERY_ALL_PACKAGES`。改清单、在本机验证安装 / 启动 / 前台包、跑设备测试、发版，和命令目录的更新方式一致。
-- **PR11 不生产 `ApiKeyMissing`，也不改任务引擎。** PR7 的未命中路径仍是它自己的占位；PR8 计划里写「PR11 把云端条件换成密钥已保存且无障碍确认」，但 PR11 没有云端客户端，条件的消费者在 PR13。PR11 只提供 `ApiKeyStore.state` 这个唯一来源，PR13 再把任务页入口和 `ApiKeyMissing` 接上；两处说法不一致时以「PR11 只提供状态、PR13 接入口」为准，合并前请 Owner 确认。
+- **PR11 不生产 `ApiKeyMissing`，也不改任务引擎。** PR7 的未命中路径仍是它自己的占位；PR8 和 PR13 的计划现在都写 PR11 只提供 `ApiKeyStore.state` 这个唯一来源，由 PR13 接任务页入口、无障碍/通知栏条件（通知栏条件含 `POST_NOTIFICATIONS`）和 `ApiKeyMissing`。三处说法一致。
 - **`ApiKeyStore` 放在 `data`。** 它持有本机密钥文件和 Keystore 别名，不持有任务状态；`probe` 仍只做 root、SELinux、构建号和无障碍确认。不新建 `security` 包，避免模块表之外多一个包边界。
 - **测试别名和生产别名分开。** `AndroidKeystoreKeyProtectorTest` 和 `ApiKeyStoreDeviceTest` 用 `autodroid_api_key_test`，不碰 `autodroid_api_key`；`SettingsKeyUiTest` 为了走真实设置页使用生产别名，先 `Assume` 没有已保存密钥，`finally` 清除测试值。`connectedDebugAndroidTest` 结束会卸载应用，测试密钥和别名一起消失。
 - **设备测试会卸载应用。** 重装后 uid 可能变化，按当时 uid 在 Magisk 超级用户页重新授权，再做界面和 PR3 回归。

@@ -535,7 +535,7 @@ app/src/androidTest/java/com/autodroid/assistant/exec/
 | `VolumeDeviceTest` | `read_volume`、`write_volume` | 读范围；写范围下限；再读；恢复原值；写范围外一个值 | 读到的范围包含下限和上限；下限写入成功并读回；越界返回 `VolumeOutOfRange`，音量读回不变；当前设备读到的范围是 0–25。不发出写命令由 `CommandExecutorTest` 覆盖 |
 | `SwipeDeviceTest` | `swipe` | 打开设置，dump 一次，按当前 bounds 从下往上滑，再 dump | 命令成功（空 stdout 也算）；两次观察的节点集合或 bounds 有变化；坐标不来自 `wm size` |
 
-设备测试的夹具命令（`am start -a android.settings.SETTINGS`、`am start -a android.settings.SEARCH_SETTINGS`、`getprop`、`settings put system screen_brightness_mode`、恢复亮度 / 音量）只出现在 `androidTest`，不进产品命令目录。测试在 `finally` 里恢复自动亮度、亮度、音量和界面，失败时也恢复。
+设备测试的夹具命令（`am start -a android.settings.SEARCH_SETTINGS`、`getprop`、`settings put system screen_brightness_mode`、恢复亮度 / 音量）只出现在 `androidTest`，不进产品命令目录；`am start -W -a android.settings.SETTINGS` 是产品 `open_settings` 记录，不在此列。测试在 `finally` 里恢复自动亮度、亮度、音量和界面，失败时也恢复。
 
 ### 手工检查
 
@@ -591,8 +591,8 @@ adb -s <pixel-serial> shell 'pm list packages com.google.android.deskclock'
 - **音量范围是运行时值。** 当前是 0–25，不是 0–15。解析要跳过 `[V]` 开头的诊断行，找 `range [a..b]`；不假设第一行或最后一行。写命令 `--set INDEX` 已核对，读取失败时不写。
 - **启动命令用 `resolve_activity` 加 `start_activity`。** `am start -p <包名>` 对本应用失败，`monkey` 会注入事件且输出噪音大，两者都不进目录。`resolve-activity` 同时回答「已安装」和「有启动入口」；启动成功看 `Status: ok`，不看退出码以外的文本猜测。
 - **已验证应用清单是 APK 内容。** 推荐时钟和 AutoDroid，计算器作为备选；最终以设备测试为准。新增应用要改清单、在本机验证、跑设备测试、发新 APK；不做运行时编辑、不扫描全部应用、不申请 `QUERY_ALL_PACKAGES`。清单为空时 `launch_app` 不可用，PR6 合并前至少保留一个可用包。
-- **PR4 依赖没有写进架构的 PR6 依赖行。** 架构 PR6 只写依赖 PR2、PR3，但 `tap_node` 需要 PR4 的 `ObservationStore` 和 `ScreenNode`。实现顺序按 PR4 → PR6；如果 PR4 还没落地，PR6 只能先写测试和目录，不能编译执行器。这是架构 PR Plan 的遗漏，合并前请 Owner 确认是否补进架构。
+- **PR4 依赖已补进架构的 PR6 依赖行。** 架构 PR6 现在写依赖 PR2、PR3、PR4；`tap_node` 需要 PR4 的 `ObservationStore` 和 `ScreenNode`。实现顺序按 PR4 → PR6；如果 PR4 还没落地，PR6 只能先写测试和目录，不能编译执行器。PR6 自己的依赖表也已列 PR4，两处一致。
 - **PR6 不写日志。** 执行器返回错误和值，PR7 在任务边界按六字段白名单写 `tool` / `arg` / `ms`。PR6 没有任务序号，写 `task: 0` 的工具行会和 PR3 的停止行混在一起，意义不大；日志字段的跨 PR 契约由 PR7 接。
 - **设备测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；按当时的 uid 在 Magisk 超级用户页重新授权，再做界面和 PR2 / PR3 的回归。
-- **测试夹具命令不是产品命令。** `am start -a android.settings.SETTINGS`、`getprop`、恢复亮度 / 音量的命令只在 `androidTest` 里用，不进 `VerifiedCommands`，也不出现在生产代码。
+- **测试夹具命令不是产品命令。** `getprop`、恢复亮度 / 音量的命令只在 `androidTest` 里用，不进 `VerifiedCommands`，也不出现在生产代码；`am start -a android.settings.SETTINGS` 已是 `open_settings` 的产品记录，测试复用它，不再算夹具命令。
 - **点击和前台核对是两次 shell 调用。** 中间屏幕可能变化，这是 R4 接受的虚拟触摸边界；点击后的观察负责发现没有变化。执行器不轮询、不缩短等待，也不在失败后换第二条前台命令重试。

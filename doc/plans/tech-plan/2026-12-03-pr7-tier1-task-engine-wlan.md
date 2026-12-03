@@ -124,6 +124,7 @@ class TaskEngine {
 data class TaskProgress(val observations: Int, val actions: Int, val lastDumpMs: Long?)
 ```
 
+- `pause()`、`resume()` 和 `paused` 是第三档 PR15 的追加，架构 API 段已经列出；本 PR 不提前实现暂停，也不新增 `Paused` 状态。PR15 只在 `TaskEngine` 上补这三个成员和四个检查点。
 - `TaskTerminal.state` 只可能是 `Stopped`、`Completed`、`Failed`；完成时 `reason` 为 null。
 - `start` 返回 `TaskTerminal?`：null 表示这次请求没有开始任务，只有三种情况：已有任务、`Stopping`、`startProcedure` 的过程名不认识。拒绝时不分配任务序号、不写日志、不改状态，任务页显示「已有任务在执行。」。接受时先用一次 CAS 占住「有任务」，再发布 `CheckingDevice`，两次并发的点击只有一个通过。说法不在注册表不算拒绝：它是在「检查设备」的匹配步骤里停 `ApiKeyMissing`，见下。
 - `startProcedure(name)` 是任务页过程按钮的入口：按过程名直接跑，不经过说法匹配，也不带句子。`TaskRequest` 只有 `phrase` 一个字段，放不下过程名；见「风险与决策」。
@@ -457,7 +458,7 @@ adb -s <pixel-serial> shell am force-stop com.autodroid.assistant
 - **`start` 返回可空，另加 `startProcedure`。** 架构的函数块写 `suspend fun start(request: TaskRequest): TaskTerminal`，但没说拒绝怎么表示；返回 null 表示「没有开始任务」，比造一个伪终态清楚。任务页的过程按钮需要一个不带句子的入口，而 `TaskRequest` 只有 `phrase` 一个字段；本 Plan 加 `startProcedure(name)`，不改 `TaskRequest`。这两处都是对架构函数块的补充，需 Owner 确认；若 Owner 更愿意给 `TaskRequest` 加一个 `procedure` 字段，只需要合并两个入口，其余设计不变。
 - **「预期文字不在当前观察」没有专门的停止原因。** 架构的停止原因表没有「找不到目标」这一项，本地技能一节只说「目标文字没出现……都停」。本 Plan 用 `ScreenUnclear`（「无法判断是哪一种界面」）统一承载选择器落空、目标不可点击和 bounds 为空，PR5 的安全闸是它的另一个生产者。需 Owner 确认；若 Owner 想区分，只能新增一个原因，那要同时改架构的停止原因表和状态图。
 - **`TrailingObservationFailed` 的两条限制。** 一是底层原因：架构要求同一条日志带上 `DumpFailed` 或 `CommandTimeout`，但 PR4 的 `DumpResult.Failed` 不区分超时和退出码，所以本 Plan 只写 `:DumpFailed`，是否让 PR4 带上原因由 Owner 定。二是哪一次算收尾：第一档没有 `done`，收尾就是点完开关行之后的那次确认读，过程用 `isConfirming()` 在读取之前声明它；开关本来就开着时，最后一次读既可能完成也可能点开关行，读之前无法判断，失败只能记 `DumpFailed`。两条路径都不会在没有成功读取的情况下完成，差别只在日志和界面里的原因名。需 Owner 确认这个口径。
-- **本 PR 生产 `ApiKeyMissing`。** 架构的步骤 5 把「没有命中本地说法、云端条件不满足」定义为停止，密钥是第一个条件。本 PR 还没有密钥存储（PR11）和无障碍确认（PR8），所以未命中一律按这个原因停，句子不上传、不发网络；PR11 接入密钥后把「恒为假」换成真实检查，原因名和转移都不变。任务页只显示已验证说法，正常操作路径上不会出现未命中。
+- **本 PR 生产 `ApiKeyMissing`。** 架构步骤 5 现在区分：密钥未保存时任务可以开始并按 `ApiKeyMissing` 停止；无障碍或通知栏停止不满足时入口不出现、不分配任务。本 PR 还没有密钥存储（PR11）和无障碍确认（PR8），所以未命中一律按 `ApiKeyMissing` 停，句子不上传、不发网络；PR11 接入密钥后把「恒为假」换成真实检查，这一条的原因名和转移不变。任务页只显示已验证说法，正常操作路径上不会出现未命中。
 - **打开设置的命令归 PR6 的目录。** 架构要求「打开设置走已验证的设置命令」，而 `launch_app` 明确不接收设置。PR6 的计划已把 `open_settings` 补进命令表和执行器；PR7 只消费，不新增命令字符串。若实现时 PR6 没有这条，先补 PR6，不在 PR7 里另建第二份目录。
 - **`open_settings` 可能落在设置上次的子页。** 设置是单任务应用，`am start -a android.settings.SETTINGS` 可能只把已有的子页提到前台，过程随后找不到「网络和互联网」，按 `ScreenUnclear` 停止。设备验证覆盖「从 Internet 页执行」这一种；带清栈参数的整行是首选兜底，加 `press_key(home)` 会把导航动作从三次变成四次，需要改架构的任务时序，本 PR 不默认采用。
 - **`open_settings` 算一次动作。** 架构的动作清单只列六个工具，但同一条时序又说「三次导航动作是一次起始预检加三次动作后观察」，打开设置必须是其中一次动作，否则观察次数对不上。25 的上限离第一档的 4 次动作很远，这个口径不改变行为。

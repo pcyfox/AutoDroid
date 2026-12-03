@@ -21,7 +21,7 @@ PR17 只做一件事：让开机后的进程出现，并且不自动开始任务
 
 ## 核心目标
 
-1. 在应用仓库外新建一个 Magisk 模块，只包含 `module.prop` 和 `service.sh`。脚本等 `sys.boot_completed=1`，等 `pm path com.autodroid.assistant` 能看到包，再用 `am start-foreground-service` 拉起 PR13 的 `TaskForegroundService`；服务在系统时限内 `startForeground`。开机只拉起进程，`TaskEngine` 保持 `Idle`，不发送任务句子、不请求模型、不打开麦克风；脚本不创建悬浮窗，悬浮球是否出现由应用进程按 PR15 决定。
+1. 在应用仓库外新建一个 Magisk 模块，只包含 `module.prop` 和 `service.sh`。脚本等 `sys.boot_completed=1`，等 `pm path com.autodroid.assistant` 能看到包，再用 `am start-foreground-service` 拉起 PR13 的 `TaskForegroundService`；服务在系统时限内 `startForeground`。悬浮球开启时该服务进入空闲悬浮球模式并保持进程，任务结束后也不停止。开机只拉起进程，`TaskEngine` 保持 `Idle`，不发送任务句子、不请求模型、不打开麦克风；脚本不创建悬浮窗，悬浮球是否出现由应用进程按 PR15 决定。
 2. 脚本的每个等待都有上限，成功和失败都只写固定 token 的本机日志，模块可以单独安装、更新、移除。验证覆盖两次开机拉起、两次移除后不再拉起、包缺失和服务缺失两种失败注入；`startForeground` 失败或开机路径验证不过时，删除脚本，第三档不算完成。
 
 ## 核心设计
@@ -257,7 +257,7 @@ adb -s <pixel-serial> shell dumpsys package com.autodroid.assistant | grep -A 3 
 - 包在但服务被禁用：`am` 报错，按服务缺失处理。
 - 服务启动但 `startForeground` 失败：脚本看不出来；设备检查看到服务不是 `isForeground=true`、`logcat` 有前台服务异常，按失败处理，删除脚本。
 
-PR17 的前置条件是 PR13 的服务能在没有任务时启动并构造通知。它现在的职责是任务通知和停止，不持有 shell、不生成观察、不发模型请求；`onStartCommand` 不能调用 `TaskEngine.start`。如果 PR13 的实现只允许在任务启动后构造通知，或者无任务时 `TaskStateTexts` 没有「空闲」文案，PR17 不能直接用它；先改 PR13，不能在本 PR 加第二个服务或另一套通知。
+PR17 的前置条件是 PR13 的服务能在没有任务时启动并构造通知，并且 PR15 已让它在悬浮球开启时保持空闲模式。它现在的职责是任务通知和停止，不持有 shell、不生成观察、不发模型请求；`onStartCommand` 不能调用 `TaskEngine.start`。如果实现时服务只允许在任务启动后构造通知，或者无任务时 `TaskStateTexts` 没有「空闲」文案，先改 PR13 / PR15，不能在本 PR 加第二个服务或另一套通知。
 
 ### 权限、SELinux 与 root
 
@@ -308,7 +308,7 @@ PR17 的前置条件是 PR13 的服务能在没有任务时启动并构造通知
 ### 与 PR13、PR15、PR16 的接口
 
 - PR13：`TaskForegroundService` 是唯一目标。脚本绕过 `TaskForegroundController.start()` 直接 `am` 启动服务；服务在 `onStartCommand` 里照常 `startForeground`，通知正文来自 `TaskStateTexts` 的「空闲」。没有任务时，通知上的「停止」按 PR13 的规则直接返回并 `stopSelf()`，这是使用者手动结束开机保持进程的入口，不产生任务、不写终态。PR17 不新增停止控制；第三档的紧急停止仍是 PR15 的悬浮球。
-- PR13 在任务终态后调用 `TaskForegroundController.stop()` 停服务。开机拉起的服务也会在第一次任务结束后停止，进程不再被前台服务持有。PR17 只保证开机时进程被拉起，并持续到第一次任务结束；要让悬浮球在任务结束后仍一直可用，需要 PR13 的服务在空闲时保持，或另加应用层保持进程，那是应用代码改动，不在本 PR。PR15 把这条留给 PR17，PR17 在不改应用代码的边界内只能做到这里，见「风险与决策」。
+- PR13 在任务终态后默认调用 `TaskForegroundController.stop()` 停服务；PR15 在悬浮球开启且权限允许时让控制器进入空闲悬浮球模式，任务结束后不停止，服务继续持有进程。PR17 只负责开机拉起这个服务并让它进入同一模式，不新增应用代码；服务何时停止由使用者的「停止」动作或悬浮窗权限撤销决定。
 - PR15：悬浮窗权限用 `appops`。脚本只读状态并在已经是 `allow` 时幂等重写，不创建窗口、不调用 `am start` 启动 Activity。悬浮球由应用进程里的 `FloatingBallController` 在 `AutoDroidApp.onCreate` 后挂上；脚本只负责让进程出现。开机时设备若还在锁屏，球可能到解锁后才可见，按设备检查记录。
 - PR16：麦克风权限和 `SpeechForegroundService` 都不由脚本启动。脚本只在 `RECORD_AUDIO` 已授予时幂等 `pm grant`，不打开麦克风、不建识别器、不朗读。语音不是开机的前提，PR16 未实现时模块仍可工作。
 
@@ -445,16 +445,16 @@ adb -s <pixel-serial> shell su -c 'ls /data/adb/modules'
 
 ## 风险与决策
 
-- **PR13 的服务能不能在没有任务时启动，还没有实现结论。** PR13 的 Plan 只写 `TaskEngine.start` 通过 `TaskForegroundController.start()` 启动服务；PR17 是从外部用 `am` 启动，没有任务。服务的 `onStartCommand` 按 PR13 的职责只 `startForeground` 和更新通知，不启动任务，但实现时必须能在 `Idle` 构造通知。若 PR13 的实现只允许任务启动，PR17 不能直接用它；先改 PR13，或由 Owner 决定加专用服务（后者超出本 PR）。此条待确认。
-- **开机后会出现任务通知的空闲状态。** 用 `TaskForegroundService` 做开机保持进程，服务没有任务时通知正文是「空闲」，通知会一直留到第一次任务结束或被使用者按「停止」。这是第三档新增的用户可见行为，架构只写了「开机只拉起进程」，没有规定空闲通知。本 Plan 采用「接受这条通知」，因为不改应用代码就没有第二个前台服务可用；若 Owner 不接受，需要新增专用的开机服务或通知（应用代码和清单改动），不能在脚本里换一个组件。此条待 Owner 确认。
-- **第一次任务结束后，开机保持进程就结束。** PR13 在任务终态后调用 `TaskForegroundController.stop()`，前台服务停止，进程不再被持有；悬浮球可能随进程回收消失。PR15 把「任务结束后仍一直可用」留给 PR17，但 PR17 不改应用代码，无法让服务在空闲时保持。本 Plan 只保证「开机拉起，持续到第一次任务结束」。若 Owner 要求全天候可用，需要改 PR13 的服务生命周期（空闲时保持，或任务终态后不 `stopSelf`），那是应用代码改动，PR17 不静默加。此条待 Owner 确认。
+- **PR13 的服务能否在没有任务时启动，实现时要核对。** PR13 的 Plan 只写 `TaskEngine.start` 通过 `TaskForegroundController.start()` 启动服务；PR17 是从外部用 `am` 启动，没有任务。服务的 `onStartCommand` 按 PR13 的职责只 `startForeground` 和更新通知，不启动任务；PR15 又规定了悬浮球开启时的空闲模式，所以服务必须能在 `Idle` 构造通知。若实现只允许在任务启动后构造通知，先改 PR13 / PR15，不能在本 PR 加第二个服务或另一套通知。
+- **开机后会出现任务通知的空闲状态。** 用 `TaskForegroundService` 做开机保持进程，服务没有任务时通知正文是「空闲」；PR15 在悬浮球开启时又让服务在任务结束后保持，所以这条通知会一直留到使用者按「停止」或撤销悬浮窗权限。这是第三档新增的用户可见行为，架构「交付与回滚」和「前台服务」段已经写明复用任务服务保持进程。本 Plan 采用「接受这条通知」，因为它仍是一个 `specialUse` 前台服务，没有第二个常驻服务；若 Owner 不接受，需要另开应用层改动，不能在脚本里换一个组件。
+- **第一次任务结束后，前台服务仍保持。** PR15 已把 PR13 的 `TaskForegroundController` 扩展为空闲悬浮球模式：悬浮球开启且权限允许时，任务终态后不 `stopSelf`，服务继续持有进程，通知正文回到「空闲」。PR17 只负责开机拉起这个服务；不再需要应用层保持，也不在脚本里做额外动作。
 - **锁屏用户状态没有本机结论。** `sys.boot_completed=1` 可以在用户解锁之前成立；应用不是 direct-boot aware，`AutoDroidApp.onCreate` 会碰 `filesDir`，在凭据加密存储未解锁时可能启动失败或崩溃。设备检查会在锁屏阶段和解锁后各看一次。若服务只在解锁后出现，记录为「延迟拉起」；若 `am` 被拒绝且不会自动重试，PR17 不算完成。可选的处理是加一个有上限的解锁等待，或让应用支持 direct boot；两者都超出本 Plan 的「只等 boot_completed 和包可见」序列，待 Owner 决定，不静默加第三个等待。
 - **`am start-foreground-service` 从 Magisk 拉起前台服务未实测。** 架构 R12 已把它列为风险。可能遇到后台前台服务限制、`am` 语法差异或服务被拒绝；`TaskForegroundService` 是 `exported=false`，root 的 `am` 是否被允许启动也要实测。失败时脚本只写日志，不换 `am startservice`、不换 FGS 类型、不 `setenforce 0`；按第三档失败处理，删除脚本。设备检查里的 `ForegroundServiceStartNotAllowedException` 和 `ForegroundServiceDidNotStartInTimeException` 是明确的失败信号。
 - **组件名靠手工同步。** 模块在应用仓库外，没有构建期检查。包名或 `TaskForegroundService` 改名后，脚本会 `am` 失败。本 Plan 用文件顶部两个常量和每次安装/升级后的 `dumpsys package` 核对来降低风险；不在应用里加自动生成脚本的构建步骤，也不把模块放进仓库。
-- **`appops` / `pm grant` 的格式和「已授予」解释。** `appops get` 的输出、`dumpsys package` 的权限行在 Android 17 上要按设备核对。本 Plan 只在已经允许/已经授予时幂等重写，**不**在开机时第一次授予。架构写「录音权限若授予，用 `pm grant`」，本 Plan 按任务要求读成「已经授予才用」；如果 Owner 的原意是开机时补授麦克风，那是新增权限，需要改架构并重新确认，不能在脚本里默认做。架构「交付与回滚」还写脚本只允许 `am start-foreground-service` 和必要的 `appops`，与 PR17 说明里的 `pm grant` 不完全一致；本 Plan 按 PR17 说明保留条件式 `pm grant`，并把它限制在已经授予时，只读的 `getprop`、`pm path`、`dumpsys` 不算授权动作。
+- **`appops` / `pm grant` 的格式和「已授予」解释。** `appops get` 的输出、`dumpsys package` 的权限行在 Android 17 上要按设备核对。本 Plan 只在已经允许/已经授予时幂等重写，**不**在开机时第一次授予。架构「交付与回滚」和 Key Decision 17 已改成允许「已允许时幂等的 `appops set`、已授予时幂等的 `pm grant`」，开机不新增运行时权限；本 Plan 的条件式 `pm grant` 与之一致。只读的 `getprop`、`pm path`、`dumpsys` 不算授权动作。
 - **模块文件的 SELinux 标签。** 手工 `cp` 到 `/data/adb/modules` 可能留下和 Magisk 安装不同的标签。设备检查用 `ls -Z` 记录；标签不对且脚本不执行时，本 Plan 不手工 `chcon`、不改策略，按第三档失败处理，删除脚本。
 - **不实现进程消失后的再次拉起。** 架构写「脚本可以在进程消失后把服务再拉起来」，用的是「可以」。本 Plan 不做常驻重试：常驻循环会留下长期 root shell，和「没有无限循环」冲突。若 Owner 要求，需要单独设计有上限的重试或应用层 `START_STICKY`，不能在开机脚本里加 `while true`。
-- **`POST_NOTIFICATIONS` 仍不申请。** 和 PR13 一致：前台服务能启动，但系统通知关闭时通知可能只在任务管理器里出现，通知栏里没有「停止」。开机空闲通知也受同一限制。若 Owner 要求通知栏一定可见，需要补权限并改架构，不在本 PR 加。
+- **`POST_NOTIFICATIONS` 由 PR13 / PR16 声明和请求。** 前台服务能启动，但通知权限或系统通知开关关闭时，通知可能只在任务管理器里出现，通知栏里没有「停止」。开机脚本不能授予运行时权限，所以开机后的空闲通知也受使用者是否已授予该权限影响。PR17 不申请、不代授，只在设备检查里记录通知是否可见。
 - **模块版本手工维护，没有 CI。** `versionCode` 每次改脚本手动加一；模块不自动更新，应用升级也不会更新模块。包名或服务名变化时必须人工同步脚本；没有 GitHub Actions 或 Gradle 任务替这件事兜底。
 - **开机等待会占用一个 root 进程最多约 5 分钟。** 等待有上限，不是常驻；应用没安装且模块没删时，每次开机都会等满 2 分钟。回滚顺序要求先删模块再卸载应用，正是为了避免这种情况。
 - **模块不提供应用安装。** 模块没有 APK，不能代替 `adb install`；应用没安装时脚本只等待并退出。应用升级、签名变化、卸载都不会被模块感知，模块只认包名和服务名。

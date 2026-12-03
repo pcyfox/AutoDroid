@@ -16,7 +16,7 @@ PR15 是第三档的第一个 PR：第一次出现悬浮窗、`SYSTEM_ALERT_WIND
 - dump 一次 2.4–3.5 秒，`input keyevent` 0.1 秒量级。悬浮球的拖动和点按不依赖 dump 的耗时。
 - `TYPE_APPLICATION_OVERLAY` 需要 `SYSTEM_ALERT_WINDOW` 的 appops 允许。这台设备上用 `appops set` 授权、`Settings.canDrawOverlays` 是否能读到结果，尚未实测；命令名和结果列入「核心验证」。
 - 还没有在设备上确认 `uiautomator dump` 会不会把悬浮窗节点带进观察。本 Plan 用 `importantForAccessibility = NO` 让悬浮球和面板不进无障碍树，并在设备上验证 dump 不带球上的文字。
-- 任务前台服务按 `specialUse` 在本机 `startForeground` 是否成功，由 PR13 验证。PR15 不新增 service；悬浮球只依赖进程，任务运行期间由 PR13 的前台服务持有进程。
+- 任务前台服务按 `specialUse` 在本机 `startForeground` 是否成功，由 PR13 验证。PR15 不新增 service；悬浮球开启时复用 PR13 的任务前台服务持有进程，任务结束后服务进入空闲悬浮球模式，PR17 只负责开机拉起它。
 
 PR15 的边界固定：
 
@@ -41,7 +41,7 @@ PR15 的边界固定：
 - 悬浮球和面板都在 `com.autodroid.assistant` 进程的主线程上，不建第二进程，不持有 shell，不发模型请求，不解析 dump。
 - 悬浮球只调用 `TaskEngine` 的 `start`、`startProcedure`、`stop`、`pause`、`resume`。它不直接调 `StopController`、`RootShell`、`DeepSeekClient` 或 `CommandExecutor`。
 - 不新增 `TaskRequest` 字段。点按面板里的固定任务就是把 `FixedTasks.all` 的整句交给 `TaskEngine.start(TaskRequest(sentence))`；WLAN 入口就是把 `OpenWlan.NAME` 交给 `TaskEngine.startProcedure`。没有自由文本、没有语音、没有第二条模型路径。不新增 Gradle 依赖，用平台视图和现有协程。
-- 不新增长期前台服务。悬浮球跟随应用进程：应用启动或回到前台时按权限挂上，进程被系统回收时窗口随进程消失；任务运行期间由 PR13 的任务前台服务持有进程，紧急停止在任务期间可用。PR17 的开机服务负责开机后的进程存活，PR15 不写开机脚本。
+- 不新增第二个常驻前台服务。悬浮球开启时复用 PR13 的任务前台服务：应用启动或回到前台时按权限挂上；服务在任务结束后回到空闲悬浮球模式，进程继续被持有。权限被撤销或使用者从通知停止服务时，球随进程结束。PR17 的开机服务负责开机后的首次拉起，PR15 不写开机脚本。
 - 第三档的暂停没有档位开关；PR15 合并后，所有非空闲任务（本地 WLAN 和云端任务）都能被悬浮球暂停。第一档、第二档的构建没有悬浮球，因此没有暂停入口。
 - 回滚：PR15 没有 Magisk 模块或开机脚本；停止任务、删除本机数据、卸载应用即可。卸载后悬浮窗随进程消失，appops 条目按系统卸载行为处理；不撤销 Magisk 授权，不改其他模块。第三档的开机模块回滚在 PR17。
 
@@ -50,7 +50,7 @@ PR15 的边界固定：
 | 依赖 | 本 Plan 消费的入口 | 状态 |
 | --- | --- | --- |
 | PR7 | `TaskEngine`、`TaskState`、`TaskTerminal`、`TaskBudget`、任务页 | 只有 Tech Plan，必须先实现 |
-| PR13 | `TaskEngine.stop`、通知栏停止、`TaskForegroundService`、`CloudEntry` | 只有 Tech Plan，必须先实现 |
+| PR13 | `TaskEngine.stop`、通知栏停止、`TaskForegroundService`、`TaskForegroundController`、`CloudEntry` | 只有 Tech Plan，必须先实现 |
 | PR14 | `FixedTasks.all`、任务页的云端入口可见性 | 只有 Tech Plan，必须先实现 |
 
 PR4 到 PR12 通过 PR7 / PR13 间接依赖（dump、安全闸、执行器、无障碍、密钥、模型客户端）。PR15 只消费这些入口，不修改它们的判定。
@@ -68,6 +68,7 @@ PR4 到 PR12 通过 PR7 / PR13 间接依赖（dump、安全闸、执行器、无
 | `overlay/OverlayPermission.kt` | `canDrawOverlays` | `Settings.canDrawOverlays` 的唯一包装 |
 | `task/TaskPause.kt` | `TaskPause` | 暂停标志和 `awaitStep` 挂起 |
 | `task/TaskEngine.kt` | 修改 | 增加 `paused` / `pause` / `resume` 和四个检查点 |
+| `task/TaskForegroundController.kt` | 修改 | 悬浮球开启时保持服务、任务结束后回到空闲通知 |
 | `task/StopReason.kt` | 修改 | 加入架构已有的 `EmergencyStop` |
 | `AutoDroidApp.kt` | 修改 | 建控制器、注册 Activity 生命周期回调、配置变更时夹取位置 |
 | `ui/SettingsActivity.kt`、`res/layout/activity_settings.xml` | 修改 | 只读「悬浮窗」一行 |
@@ -87,7 +88,7 @@ PR4 到 PR12 通过 PR7 / PR13 间接依赖（dump、安全闸、执行器、无
 - `syncVisibility()` 幂等：权限允许且未挂载时 `addView`；权限不允许且已挂载时移除；已经符合状态时什么都不做。`addView` 捕获 `SecurityException`、`WindowManager.BadTokenException` 和 `IllegalArgumentException`，失败就把状态置为未挂载，不重试、不崩溃。移除用 `removeViewImmediate`，已经移除时忽略。
 - 权限被撤销时，系统可能直接杀掉进程，也可能只移除窗口。控制器不假设哪一种：`onActivityResumed` 再 `syncVisibility()`，球上的每次点按/长按前也重新读一次 `canDrawOverlays`；读到不允许就移除窗口并停止响应。进程被杀时没有终态、也没有终态行，和 PR7 / PR13 的进程回收边界相同。
 - 任务运行期间球保持挂载，长按随时可用。点按面板里的触发项时先关面板再调 `start`，避免面板盖住第一次观察；任务从空闲或终态进入非空闲时，控制器也关掉已经打开的面板，用户需要暂停时再点球展开。任务开始后触发列表隐藏，只留暂停/恢复和紧急停止。
-- 不新增 service、receiver 或 provider。PR13 的 `TaskForegroundService` 不改生命周期：任务终态后它照旧停止；悬浮球在任务结束后仍留在进程里，直到进程被回收。开机后的常驻由 PR17 的 `service.sh` 拉起进程负责；PR17 若要让球在任务结束后也一直可用，需要让服务在空闲时保持，PR15 不预先改这一点。
+- 不新增 service、receiver 或 provider。PR15 扩展 PR13 的 `TaskForegroundController`：悬浮球开启且权限允许时，任务终态后不调用 `stopSelf`，服务回到空闲悬浮球模式，通知正文为「空闲」；任务通知的 `specialUse` 类型、`stopWithTask=false` 和「停止」动作保持不变；使用者点通知「停止」或悬浮窗权限被撤销时才停服务。PR17 只负责开机拉起这个服务，不再加应用层保持。
 
 ### 权限与 appops
 
@@ -97,7 +98,7 @@ PR4 到 PR12 通过 PR7 / PR13 间接依赖（dump、安全闸、执行器、无
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
   ```
 
-  不加 `RECORD_AUDIO`、`FOREGROUND_SERVICE_MICROPHONE`、`POST_NOTIFICATIONS`、`RECEIVE_BOOT_COMPLETED`、`<queries>` 或任何 service。
+  不加 `RECORD_AUDIO`、`FOREGROUND_SERVICE_MICROPHONE`、`RECEIVE_BOOT_COMPLETED`、`<queries>` 或任何 service；`POST_NOTIFICATIONS` 已由 PR13 加入，本 PR 不重复。
 
 - 运行时只用一个检查：`Settings.canDrawOverlays(context)`。它读的就是 `SYSTEM_ALERT_WINDOW` 的 appops；不再用第二套反射或 `AppOpsManager` 查询。检查抛异常时按「未允许」处理。
 - `SYSTEM_ALERT_WINDOW` 是 appops，不是运行时权限，`pm grant` 不适用。授权用 shell 的 `appops set`，候选整行是：
@@ -293,6 +294,8 @@ fun resume()
 
 17. 构建、JVM 测试、仪器测试、设备检查，按「核心验证」逐条记录；不提交。
 
+18. 改 `task/TaskForegroundController.kt`：加 `holdForOverlay()` / `releaseOverlay()`；悬浮球开启且权限允许时，`TaskEngine` 终态不调用 `stopSelf`，通知正文改为 `TaskStateTexts` 的「空闲」；权限撤销或通知「停止」时释放并停服务。保持 `specialUse` 类型和 `stopWithTask=false`，不新增服务。
+
 文件结构：
 
 ```text
@@ -309,6 +312,7 @@ app/src/main/java/com/autodroid/assistant/
 ├── task/
 │   ├── StopReason.kt               （修改：EmergencyStop）
 │   ├── TaskEngine.kt               （修改：pause/resume）
+│   ├── TaskForegroundController.kt （修改：悬浮球空闲模式）
 │   └── TaskPause.kt
 └── ui/
     ├── SettingsActivity.kt         （修改：悬浮窗行）
@@ -388,9 +392,10 @@ app/src/androidTest/java/com/autodroid/assistant/
 | 点按面板 | 点球一次 | 面板展开；标题「AutoDroid」、状态「空闲」、触发小节、暂停/停止置灰、关闭可用；再点球或「关闭」收起 |
 | 触发 WLAN | 面板点「运行 WLAN 过程」 | 面板先关；任务按 PR7 的 WLAN 过程运行；任务页/日志与从任务页启动一致 |
 | 触发固定任务 | 云端入口可用时，在另一个应用上方点 T1「打开 AutoDroid 主界面，再打开时钟」 | 面板先关；任务从当前应用开始，第一次观察不是任务页；T1 进入 `Completed`。若第一次观察差异导致停止，记录原因，这一条不算通过，交 Owner 决定是否改成「点球打开任务页」 |
+| 任务结束后保持 | 触发 WLAN 或 T1 到完成，等任务终态；看通知、服务和球 | 服务仍 `isForeground=true`、类型 `specialUse`，通知正文「空闲」，球仍在；进程没有被回收。点通知「停止」后服务停止；球随进程结束 |
 | 暂停 | 任务运行中点球，点「暂停任务」 | 面板状态「已暂停」；当前步骤完成后不再出现新的观察/请求/动作行；任务页也显示「已暂停」；没有终态 |
 | 恢复 | 面板点「恢复任务」 | 从暂停的同一调用点继续；日志只多出恢复后的步骤，不重复暂停前的动作 |
-| 长按紧急停止 | 任务运行中按住球 800ms 不放 | 触发 `EmergencyStop`；约 1 秒内任务页「已停止：EmergencyStop」；日志只有一行终态；球仍在；通知消失（PR13 的服务终态行为） |
+| 长按紧急停止 | 任务运行中按住球 800ms 不放 | 触发 `EmergencyStop`；约 1 秒内任务页「已停止：EmergencyStop」；日志只有一行终态；球仍在；服务保持，通知正文回到「空闲」（PR15 的空闲悬浮球模式） |
 | 面板紧急停止 | 面板点「紧急停止」 | 与长按同一个终态、同一行日志；重复点、长按后再点都不写第二行 |
 | 通知栏停止与紧急停止 | 先按通知栏「停止」，再长按球；反过来再做一次 | 第一次原因获胜；只有一行终态；没有 `CommandTimeout` / `ModelTransport` 被当成终态 |
 | 空闲长按 | 没有任务时长按球 | 没有日志、没有终态、没有提示；球不移动 |
@@ -429,15 +434,15 @@ adb -s <pixel-serial> shell run-as com.autodroid.assistant cat files/logs/ops.js
 
 ### 失败判定
 
-构建或 JVM 测试失败、清单在 PR12 / PR13 已有权限和 `SYSTEM_ALERT_WINDOW` 之外多出权限或新组件、应用用 `pm grant` 或自己的 root 给自己改 appops、应用内出现悬浮窗申请按钮或跳转、没有权限仍然 `addView`、窗口不是 `TYPE_APPLICATION_OVERLAY`、球或面板节点进入 dump 或模型请求、点按能停止任务、400ms 以内的点按被判成长按、面板触发用了自由文本/语音/新模型路径、第二个任务从悬浮球启动、暂停写了日志或终态、暂停取消了当前步骤或丢掉当前步骤的结果、暂停占用观察/动作/请求预算、暂停后恢复重放动作或重新观察、暂停时 `state` 变成新的 `Paused`、`Stopping` 中还能暂停、停止被暂停挡住、长按/面板/通知栏停止写出两行终态、主线程直接调 `Shell.close()`、加入音量加电源 / `/dev/input` / 按键过滤 / Zygisk / 语音 / 开机脚本、PR7 / PR13 / PR14 回归，任一条出现，PR15 都不算完成。
+构建或 JVM 测试失败、清单在 PR12 / PR13 已有权限和 `SYSTEM_ALERT_WINDOW` 之外多出权限或新组件、应用用 `pm grant` 或自己的 root 给自己改 appops、应用内出现悬浮窗申请按钮或跳转、没有权限仍然 `addView`、窗口不是 `TYPE_APPLICATION_OVERLAY`、球或面板节点进入 dump 或模型请求、点按能停止任务、400ms 以内的点按被判成长按、面板触发用了自由文本/语音/新模型路径、第二个任务从悬浮球启动、悬浮球开启时任务结束后服务被停或通知消失、暂停写了日志或终态、暂停取消了当前步骤或丢掉当前步骤的结果、暂停占用观察/动作/请求预算、暂停后恢复重放动作或重新观察、暂停时 `state` 变成新的 `Paused`、`Stopping` 中还能暂停、停止被暂停挡住、长按/面板/通知栏停止写出两行终态、主线程直接调 `Shell.close()`、加入音量加电源 / `/dev/input` / 按键过滤 / Zygisk / 语音 / 开机脚本、PR7 / PR13 / PR14 回归，任一条出现，PR15 都不算完成。
 
 ## 风险与决策
 
-- **不新增常驻前台服务。** 悬浮球挂在应用进程上，任务运行期间由 PR13 的任务服务持有进程；空闲时进程被系统回收，球会消失，重新打开应用或 PR17 开机拉起进程后重建。这是 PR15 的最小方案，避免第二个常驻通知和 PR13 服务生命周期改动。若 Owner 要求 PR15 就让球在进程被回收后仍存在，需要把 PR13 的任务服务改成空闲也常驻，并处理持续通知；本 Plan 不默认采用，留给 PR17。此条待 Owner 确认。
+- **复用 PR13 的任务前台服务保持进程。** 悬浮球开启且权限允许时，PR13 的 `TaskForegroundService` 在任务结束后不停止，进入空闲悬浮球模式，通知正文「空闲」，继续持有进程；球不依赖 Activity。仍只有一个前台服务、一个 `specialUse` 通知，`stopWithTask=false` 和「停止」动作不变。使用者从通知停止服务或撤销悬浮窗权限后，进程可能被回收，球消失；重新打开应用或 PR17 开机拉起后重建。PR17 只负责开机拉起这个服务，不新增应用代码。
 - **触发项是 PR14 的五条固定任务加 WLAN。** 架构只说第三档把文本送进同一入口，没有规定悬浮球点开后的具体菜单。本 Plan 用现有固定句子和过程名，不新增自由输入。若 Owner 希望点球直接打开任务页，或只触发一条默认任务，只需改 `ballTriggers` 和面板，不动引擎和停止路径。此 UX 待 Owner 确认。
 - **手势阈值和面板布局是实现选择。** 400ms 点按、800ms 长按、slop 拖动、面板底部放紧急停止，都是为了让普通点按不误触停止。架构只要求「悬浮球紧急停止」，没有规定手势。若 Owner 要「长按后二次确认」或「面板单击即停」，只改视图层，不改 `TaskEngine`。任务页的「已暂停」行同样是展示选择，不加控制按钮。此 UX 待 Owner 确认。
-- **暂停检查点比架构的最低要求更严。** 架构只点名「不再发起新的模型请求，不再注入输入」，本 Plan 把 dump 也挡在检查点外，让「暂停后不再出现新步骤」可以用日志验证。若 Owner 希望暂停期间仍可观察，把 `get_screen` 从工具检查点里排除，并删掉 `observe()` 的检查点；其余不变。
-- **`TaskEngine.pause` / `resume` / `paused` 不在架构的 API 代码块里。** 架构的「任务状态机」明确写了第三档暂停，但没有给出方法。本 Plan 在 `TaskEngine` 上补这三个成员，不新增 `TaskState`；这是对 API 块的补充，待 Owner 确认。若 Owner 更愿意把暂停放进单独的 `TaskPauseController`，`TaskEngine` 只暴露一个 `pauseGate`，行为不变。
+- **暂停检查点与架构一致。** 架构现在写「不再发起新的观察、模型请求或输入注入」；本 Plan 的四个检查点覆盖观察、模型、工具和本地动作，让「暂停后不再出现新步骤」可以用日志验证。
+- **`TaskEngine.pause` / `resume` / `paused` 已进架构 API。** 架构 API 段现在有这三个成员，和本 Plan 一致；`paused` 是独立状态流，不是 `TaskState` 的成员。实现上仍用 `TaskPause` 承载标志和 `awaitStep`，`TaskEngine` 只转发；不新增 `Paused` 状态。
 - **`EmergencyStop` 是架构已有原因，代码里第一次加入。** PR3 的旧说明曾把悬浮球写成 PR16，与架构 PR Plan 的 PR15 不一致；PR3 的 Plan 已按架构改成 PR15。PR15 只加 `StopReason.EmergencyStop` 一个成员，不新增原因。
 - **悬浮球从别的应用上方触发固定任务，第一次观察不是任务页。** PR14 的五条任务是在任务页验证的，句子都以「打开 AutoDroid 主界面」开头，理论上能从任意界面走通；设备检查用 T1 复核。如果模型在别的界面上先点当前应用而不是 `launch_app`，记录实际路径；不为此改句子或加新的模型提示，必要时回到「点球打开任务页」的方案，交 Owner 决定。
 - **悬浮球可能盖住目标节点。** 球是顶层窗口，模型点击的 bounds 中心如果正好在球下面，触摸会落到球上。产品不自动隐藏球，使用者可以拖走；设备检查跑一条固定任务确认默认位置不挡关键按钮。若实测经常挡住，只能改默认位置或缩小球，不改点击路径。
