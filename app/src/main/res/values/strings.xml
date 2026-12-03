@@ -17,6 +17,25 @@
     <string name="selinux_not_enforcing_message">助手不可用。SELinux 不是 Enforcing。助手不会更改它。</string>
 
     <string name="label_a11y">无障碍确认</string>
+    <string name="label_api_key">API 密钥</string>
+    <string name="label_verified_apps">已验证应用</string>
+    <string name="label_verified_app_list">已验证应用列表</string>
+
+    <string name="status_saved">已保存</string>
+    <string name="status_not_saved">未保存</string>
+    <string name="status_apps_count">%1$d 个可用目标</string>
+    <string name="api_key_missing_message">还没有 API 密钥。已经在本机跑通的说法可以执行。需要模型的任务不可用。</string>
+    <string name="verified_apps_missing_message">已验证应用列表里没有可用目标。不能按名字打开应用。</string>
+
+    <string name="hint_api_key">输入 API 密钥</string>
+    <string name="action_save_key">保存密钥</string>
+    <string name="action_clear_key">清除密钥</string>
+    <string name="confirm_clear_key">将删除本机保存的 API 密钥，且不能撤销。</string>
+    <string name="status_key_saved">密钥已保存。</string>
+    <string name="status_key_save_failed">保存未完成。</string>
+    <string name="status_key_empty">密钥不能为空。</string>
+    <string name="status_key_cleared">密钥已清除。</string>
+    <string name="status_key_clear_failed">清除未完成。</string>
     <string name="a11y_state_unconfirmed">未确认</string>
     <string name="a11y_state_confirmed">已确认</string>
     <string name="a11y_state_failed">确认失败</string>

@@ -6,9 +6,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import com.autodroid.assistant.AutoDroidApp
 import com.autodroid.assistant.R
+import com.autodroid.assistant.data.ApiKeyState
+import com.autodroid.assistant.exec.VerifiedApps
 import com.autodroid.assistant.task.StopReason
 import com.autodroid.assistant.task.TaskState
 import com.autodroid.assistant.task.TaskTerminal
@@ -21,29 +24,47 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * 设置页：查看和清空日志、停止当前任务、删除本机数据、只读的已验证说法。
- * 停止走 TaskEngine，删除只在任务不运行时可用：终态保留在枚举里，不能按 Idle 判断。
+ * 设置页：查看和清空日志、停止当前任务、保存和清除 API 密钥、删除本机数据。
+ * 停止走 TaskEngine；保存、清除和删除共用一个忙碌标志，避免同时改密钥文件。
  */
 class SettingsActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var dialog: AlertDialog? = null
+    private lateinit var app: AutoDroidApp
 
     private lateinit var phrasesText: TextView
+    private lateinit var verifiedAppsText: TextView
     private lateinit var deleteHint: TextView
+    private lateinit var keyInput: EditText
+    private lateinit var keyStatus: TextView
+    private lateinit var stopButton: Button
+    private lateinit var deleteButton: Button
+    private lateinit var saveKeyButton: Button
+    private lateinit var clearKeyButton: Button
+
+    private var taskBusy = false
+    private var dataBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
 
-        val app = application as AutoDroidApp
+        app = application as AutoDroidApp
         val clearStatus = findViewById<TextView>(R.id.clear_log_status)
-        val stopButton = findViewById<Button>(R.id.stop_task)
         val stopStatus = findViewById<TextView>(R.id.stop_status)
-        val deleteButton = findViewById<Button>(R.id.delete_data)
         val deleteStatus = findViewById<TextView>(R.id.delete_data_status)
         phrasesText = findViewById(R.id.verified_phrases)
+        verifiedAppsText = findViewById(R.id.verified_apps)
         deleteHint = findViewById(R.id.delete_data_hint)
+        keyInput = findViewById(R.id.api_key_input)
+        keyStatus = findViewById(R.id.api_key_status)
+        stopButton = findViewById(R.id.stop_task)
+        deleteButton = findViewById(R.id.delete_data)
+        saveKeyButton = findViewById(R.id.action_save_key)
+        clearKeyButton = findViewById(R.id.action_clear_key)
+
+        verifiedAppsText.text = getString(R.string.status_apps_count, VerifiedApps.packages.size)
 
         findViewById<Button>(R.id.view_log).setOnClickListener {
             startActivity(Intent(this, LogActivity::class.java))
@@ -61,12 +82,48 @@ class SettingsActivity : Activity() {
         stopButton.setOnClickListener {
             app.taskEngine.stop(StopReason.UserStop)
         }
+        saveKeyButton.setOnClickListener {
+            val key = keyInput.text?.toString().orEmpty()
+            if (key.isBlank()) {
+                keyStatus.setText(R.string.status_key_empty)
+                return@setOnClickListener
+            }
+            runKeyOperation {
+                val saved = app.apiKeyStore.save(key)
+                keyStatus.setText(
+                    if (saved) {
+                        // 保存成功后立刻清空输入框，不把明文留在界面里。
+                        keyInput.setText("")
+                        R.string.status_key_saved
+                    } else {
+                        R.string.status_key_save_failed
+                    },
+                )
+            }
+        }
+        clearKeyButton.setOnClickListener {
+            showConfirm(R.string.confirm_clear_key) {
+                runKeyOperation {
+                    val cleared = app.apiKeyStore.clear()
+                    keyStatus.setText(
+                        if (cleared) {
+                            keyInput.setText("")
+                            R.string.status_key_cleared
+                        } else {
+                            R.string.status_key_clear_failed
+                        },
+                    )
+                }
+            }
+        }
         deleteButton.setOnClickListener {
             showConfirm(R.string.confirm_delete_data) {
-                scope.launch {
+                runKeyOperation {
                     val removed = app.localDataEraser.eraseAll()
-                    // 删掉文件后主界面的无障碍行要回到「未确认」。
+                    // 删掉文件后无障碍行和密钥行都要回到未配置状态。
                     app.a11yConfirmationStore.refresh()
+                    app.apiKeyStore.refresh()
+                    showKeyState()
                     deleteStatus.setText(
                         if (removed) R.string.status_data_deleted else R.string.status_data_delete_failed,
                     )
@@ -78,7 +135,7 @@ class SettingsActivity : Activity() {
             combine(app.taskEngine.state, app.taskEngine.lastTerminal) { state, terminal ->
                 state to terminal
             }.collect { (state, terminal) ->
-                bindTask(state, terminal, stopButton, stopStatus, deleteButton)
+                bindTask(state, terminal, stopStatus)
             }
         }
         loadPhrases()
@@ -87,6 +144,11 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         loadPhrases()
+        scope.launch {
+            app.apiKeyStore.refresh()
+            showKeyState()
+            updateActionButtons()
+        }
     }
 
     override fun onDestroy() {
@@ -100,17 +162,15 @@ class SettingsActivity : Activity() {
     private fun bindTask(
         state: TaskState,
         terminal: TaskTerminal?,
-        stopButton: Button,
         stopStatus: TextView,
-        deleteButton: Button,
     ) {
-        val busy = isTaskBusy(state)
-        stopButton.isEnabled = busy && state != TaskState.Stopping
-        deleteButton.isEnabled = !busy
-        deleteHint.visibility = if (busy) View.VISIBLE else View.GONE
+        taskBusy = isTaskBusy(state)
+        stopButton.isEnabled = taskBusy && state != TaskState.Stopping
+        deleteHint.visibility = if (taskBusy) View.VISIBLE else View.GONE
+        updateActionButtons()
 
         when {
-            busy -> stopStatus.setText(R.string.task_stop_running)
+            taskBusy -> stopStatus.setText(R.string.task_stop_running)
             terminal != null -> {
                 val stateName = getString(taskStateText(terminal.state))
                 val reason = terminal.reason
@@ -122,6 +182,38 @@ class SettingsActivity : Activity() {
             else -> stopStatus.setText(R.string.status_stop_idle)
         }
         if (state.isTerminal) loadPhrases()
+    }
+
+    /** 保存、清除、删除进行中时三个按钮都禁用；停止按钮只跟任务状态走。 */
+    private fun updateActionButtons() {
+        deleteButton.isEnabled = !taskBusy && !dataBusy
+        saveKeyButton.isEnabled = !dataBusy
+        clearKeyButton.isEnabled = !dataBusy && app.apiKeyStore.state.value == ApiKeyState.Saved
+    }
+
+    /** 页面重建和删除之后按文件状态显示已保存或未保存，不显示上一次的操作结果。 */
+    private fun showKeyState() {
+        keyStatus.setText(
+            if (app.apiKeyStore.state.value == ApiKeyState.Saved) {
+                R.string.status_saved
+            } else {
+                R.string.status_not_saved
+            },
+        )
+    }
+
+    /** 保存、清除和删除共用忙碌标志；协程结束后无论成功失败都恢复按钮。 */
+    private fun runKeyOperation(block: suspend () -> Unit) {
+        scope.launch {
+            dataBusy = true
+            updateActionButtons()
+            try {
+                block()
+            } finally {
+                dataBusy = false
+                updateActionButtons()
+            }
+        }
     }
 
     private fun loadPhrases() {

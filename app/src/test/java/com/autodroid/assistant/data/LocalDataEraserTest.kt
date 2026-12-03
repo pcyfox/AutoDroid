@@ -24,7 +24,7 @@ class LocalDataEraserTest {
     @Test
     fun eraseAllRemovesFixedDirectoriesOnly() = runBlocking {
         val root = folder.root
-        write(root, "secrets/api_key.bin", "secret")
+        write(root, "secrets/${LocalData.API_KEY_FILE}", "secret")
         write(root, "skills/verified_phrases.json", "{}")
         write(root, "logs/ops.jsonl", "line\n")
         write(root, "logs/ops.jsonl.tmp", "tmp\n")
@@ -46,7 +46,7 @@ class LocalDataEraserTest {
     @Test
     fun keystoreExceptionStillDeletesTheOtherTargets() = runBlocking {
         val root = folder.root
-        write(root, "secrets/api_key.bin", "secret")
+        write(root, "secrets/${LocalData.API_KEY_FILE}", "secret")
         write(root, "skills/verified_phrases.json", "{}")
         write(root, "logs/ops.jsonl", "line\n")
         write(root, "a11y/confirmation.json", "{}")
@@ -64,7 +64,7 @@ class LocalDataEraserTest {
     @Test
     fun keystoreRefusalStillDeletesTheOtherTargets() = runBlocking {
         val root = folder.root
-        write(root, "secrets/api_key.bin", "secret")
+        write(root, "secrets/${LocalData.API_KEY_FILE}", "secret")
         write(root, "skills/verified_phrases.json", "{}")
         write(root, "logs/ops.jsonl", "line\n")
         val keystore = FakeKeystore(result = false)
@@ -74,6 +74,48 @@ class LocalDataEraserTest {
         assertFalse(File(root, "secrets").exists())
         assertFalse(File(root, "skills").exists())
         assertFalse(File(root, "logs").exists())
+    }
+
+    @Test
+    fun savedKeyFileGoesWithSecretsDirectory() = runBlocking {
+        val root = folder.root
+        write(root, "secrets/${LocalData.API_KEY_FILE}", "ciphertext")
+        write(root, "secrets/${LocalData.API_KEY_FILE}.tmp", "tmp")
+        write(root, "other.txt", "keep")
+
+        assertTrue(eraser(root, FakeKeystore()).eraseAll())
+
+        assertFalse(File(root, "secrets").exists())
+        assertEquals("keep", File(root, "other.txt").readText())
+    }
+
+    @Test
+    fun deletesSecretsBeforeTheKeystoreAlias() = runBlocking {
+        val root = folder.root
+        write(root, "secrets/${LocalData.API_KEY_FILE}", "ciphertext")
+        val keystore = FakeKeystore(onErase = { assertFalse(File(root, "secrets").exists()) })
+
+        assertTrue(eraser(root, keystore).eraseAll())
+
+        assertEquals(listOf(LocalData.KEYSTORE_ALIAS), keystore.aliases)
+    }
+
+    @Test
+    fun secretsFailureLeavesAliasAlone() = runBlocking {
+        val root = folder.root
+        write(root, "secrets/${LocalData.API_KEY_FILE}", "ciphertext")
+        val secrets = File(root, "secrets")
+        assertTrue(secrets.setWritable(false, false))
+        val keystore = FakeKeystore()
+
+        try {
+            assertFalse(eraser(root, keystore).eraseAll())
+
+            assertTrue(keystore.aliases.isEmpty())
+            assertTrue(secrets.exists())
+        } finally {
+            secrets.setWritable(true, false)
+        }
     }
 
     @Test
@@ -108,10 +150,12 @@ class LocalDataEraserTest {
     private class FakeKeystore(
         private val result: Boolean = true,
         private val failure: Exception? = null,
+        private val onErase: () -> Unit = {},
     ) : KeystoreAliasEraser {
         val aliases = mutableListOf<String>()
 
         override fun erase(alias: String): Boolean {
+            onErase()
             aliases += alias
             failure?.let { throw it }
             return result

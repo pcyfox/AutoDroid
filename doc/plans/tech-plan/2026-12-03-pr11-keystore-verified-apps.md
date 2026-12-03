@@ -449,3 +449,54 @@ adb -s <pixel-serial> logcat -d | grep "sk-test-not-a-real-key"
 - **`files/secrets` 目录和别名是跨 PR 契约。** PR11 必须用 `LocalData.SECRETS_DIR`、`LocalData.API_KEY_FILE`、`LocalData.KEYSTORE_ALIAS`；任何一处换名，`删除本机数据` 都会漏掉密钥。PR11 调整 `LocalDataEraser` 的删除顺序，不改变它删除的目录集合，并加测试确认它覆盖新文件。
 - **文件大小上限是防御值，不是密钥格式。** 4096 字节足够任何 DeepSeek 密钥，64 KiB 文件上限防止损坏文件被整份读进内存；两者都不校验密钥前缀，供应商换格式不需要改这里。
 - **清单说明只在设备可用时显示。** root 或 SELinux 不可用时，助手整体不可用，密钥和应用的固定说法会显得自相矛盾；值仍显示，说明留空，和 PR8 的无障碍行同一规则。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，Android 17 / SDK 37，SELinux `Enforcing`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。起始 HEAD `6b9fbc8`（PR10 已推送）；PR4–PR8、PR10 已合并，PR9 延后。最终重装 uid 为 10391，Magisk `policies` 中 `policy=2`。
+
+### 实现
+
+- `data`：新增 `KeyProtector` / `EncryptedKey`、`AndroidKeystoreKeyProtector`、`ApiKeyStore`；`LocalData` 增加 `API_KEY_FILE`；`LocalDataEraser` 改为先删 `files/secrets` 再删 Keystore 别名，文件删不掉时不删别名。
+- `AndroidKeystoreKeyProtector`：AES-256-GCM、256 位、128 位标签、`setUserAuthenticationRequired(false)`、不调用 `setUnlockedDeviceRequired`；别名存在就复用，解密只取已有别名；第一次生成用 StrongBox，失败只在这段尝试里回退 TEE。
+- `ApiKeyStore`：文件格式为版本、IV 长度、IV、GCM 密文；明文去首尾空白，1–4096 字节；文件上限 64 KiB；先写同目录 `.tmp` 再 `ATOMIC_MOVE` 替换，不支持时退回 `REPLACE_EXISTING`；一把 `Mutex` 串行化，公开 `refresh()` 取锁、内部 `refreshLocked()` 不取锁；状态只看密文文件是否存在。
+- 进程：`AutoDroidApp` 建 `apiKeyStore`，启动时异步 `refresh()`。
+- 界面：主界面在无障碍行后加「API 密钥」「已验证应用列表」两行和说明；`StatusText` 加密钥和已验证应用字段；设置页在任务与数据之间加密钥输入、保存、清除、状态文字，并在任务区加只读的已验证应用数量；`strings.xml` 集中全部新文案。
+- 测试：新增 JVM `ApiKeyStoreTest` 15 条，扩充 `LocalDataEraserTest` 3 条、`StatusTextsTest` 1 条；新增仪器测试 `AndroidKeystoreKeyProtectorTest` 3 条、`ApiKeyStoreDeviceTest` 4 条、`ApiKeyDeletionDeviceTest` 1 条、`SettingsKeyUiTest` 1 条。
+- 未改 `AndroidManifest.xml`、`data_extraction_rules.xml`、`VerifiedApps`、`TaskEngine`、依赖和权限。
+
+### 验证结果
+
+| 检查 | 实际命令 | 实际结果 |
+| --- | --- | --- |
+| 构建与 JVM | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；JVM 335 条全部通过；只出现已有的 D8 API 37 警告（compileSdk 37 不支持） |
+| 新增 JVM 测试 | 解析 `app/build/test-results/testDebugUnitTest` | `ApiKeyStoreTest` 15 条、`LocalDataEraserTest` 7 条、`StatusTextsTest` 7 条，0 失败 0 跳过 |
+| 运行时依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 kotlin-stdlib、libsu 6.0.0、coroutines-android 1.8.0 及传递依赖；没有 `security-crypto`、AppCompat、Compose |
+| 清单 | `apkanalyzer manifest print`、`aapt2 dump permissions`、`aapt2 dump badging` | 仍是原来的 5 个 Activity 和 1 个无障碍 service；无权限、receiver、provider；无 `INTERNET`；`allowBackup=false`；`dataExtractionRules` 指向 `res/xml/data_extraction_rules.xml`；min/target 37 |
+| D2D 规则 | `aapt2 dump xmltree --file res/xml/data_extraction_rules.xml app/build/outputs/apk/debug/app-debug.apk` | `<cloud-backup>` 与 `<device-transfer>` 都排除 `root`、`file`、`database`、`sharedpref`、`external` 五个域的 `path="."` |
+| Keystore 仪器测试 | `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=...AndroidKeystoreKeyProtectorTest` | 3/3 通过；`KeyInfo.securityLevel` 为 2（`STRONGBOX`），`forceStrongBoxUnavailable=true` 时为 1（`TRUSTED_ENVIRONMENT`）；`getEncoded()` 为 null，算法 AES、GCM、无填充、`isUserAuthenticationRequired=false` |
+| 保存读取清除仪器测试 | 同上，`ApiKeyStoreDeviceTest`、`ApiKeyDeletionDeviceTest`、`SettingsKeyUiTest` | 6/6 通过：真实 Keystore 往返、密文不含明文、坏密文返回 null、缺别名不生成、重新保存恢复、临时目录删除器同时删文件和测试别名、设置页保存流程不跳过 |
+| 全套仪器测试 | `./gradlew :app:connectedDebugAndroidTest` | 43 条中 42 条通过。唯一失败是 `SafetyGateDeviceTest` 要求设备处于锁屏；首轮设备已解锁且重装后未重新授权。锁屏并在 Magisk 按新 uid 授权后单跑该测试 1/1 通过，属环境前提，不是 PR11 回归 |
+| 首次打开 | 重装、按 uid 10391 授权后打开 | root「可用」、SELinux「Enforcing」、无障碍「未确认」；密钥「未保存」并显示固定说法；已验证应用「2 个可用目标」 |
+| 保存 | 设置页输入临时假密钥并保存 | 状态「密钥已保存。」；输入框清空；`files/secrets/api_key.bin` 47 字节；主界面「已保存」且说明消失；无网络请求 |
+| 文件格式与明文 | `run-as cat files/secrets/api_key.bin` 到本机后 `xxd`、`strings`、`grep -a` | 首字节 `01`，第二字节 `0c`；总长等于 2 + 12 + 明文长度 + 16；`strings` / `grep -a` 均找不到临时假密钥 |
+| 日志与 logcat | `run-as cat files/logs/ops.jsonl`；`logcat --pid=<app pid>` | 保存没有生成 `ops.jsonl`；应用进程 logcat 对假密钥 0 命中。全局 logcat 的唯一命中是 adbd 记录手工 `input text` 命令本身，不是应用输出 |
+| 进程重启 | `am force-stop` 后重新打开 | 主界面密钥行仍「已保存」；设置页状态「已保存」、输入框为空、清除按钮可用 |
+| 旋转 | 设置页切到横屏再恢复 | 输入框为空、状态「已保存」；密钥文件大小不变 |
+| 清除 | 设置页「清除密钥」并确认；`grep -a` Keystore 数据库 | 状态「密钥已清除。」；`api_key.bin` 不存在；生产别名 `autodroid_api_key` 不在 Keystore 数据库；主界面回到「未保存」并显示固定说法；仪器测试覆盖第二次 `clear()` 返回 true |
+| 文件损坏 | `run-as` 把密钥文件改成无效内容后打开应用，再保存 | 应用不崩溃；清单仍显示「已保存」（Key Decision 10 只看文件存在）；重新保存后文件恢复为 49 字节，主界面恢复「已保存」 |
+| 删除本机数据 | 保存密钥、放回日志 / 说法 / 无障碍文件和无关文件，设置页删除 | 状态「本机数据已删除。」；`files/secrets`、`files/logs`、`files/skills`、`files/a11y` 均不存在；`files/other.txt` 保留；生产别名从 Keystore 数据库消失；主界面密钥行「未保存」 |
+| 无生物识别 | 读 `KeyInfo`；仪器测试中直接加密解密 | `isUserAuthenticationRequired=false`，`userAuthenticationValidityDurationSeconds=0`；全程没有 PIN、生物识别或设备凭证提示 |
+| 已验证应用 | 读 `VerifiedApps.packages`；主界面和设置页 | 仍是时钟和 AutoDroid 两个；界面只显示数量；没有添加包名、改动清单或 `QUERY_ALL_PACKAGES` |
+| 云端入口 | 任务页、设置页 | 没有云端按钮、没有「测试密钥」，密钥保存前后都不出现新入口 |
+| 回归 | 主界面、设置页、任务页、日志页、全套仪器测试 | 主界面 root / SELinux / 无障碍行正常；设置页查看 / 清空 / 停止 / 删除正常；任务页空闲和 WLAN 过程入口正常；日志页为空时显示「还没有日志。」；43 条仪器测试中 42 条通过（唯一失败见下条，锁屏重跑通过） |
+| 设备清理 | `run-as ls -la files`；`rmdir files/secrets`；Keystore 数据库复查 | 临时假密钥已清除；`files` 目录为空、没有 `files/secrets`；生产别名不存在；本机临时导出文件已删除 |
+
+### 偏差与记录
+
+- **`KeyInfo.userAuthenticationValidityDurationSeconds` 实际为 0，不是 Plan 写的 -1。** 设备在 `isUserAuthenticationRequired=false` 时返回 0，仪器测试按实际值断言。这不改变「不要求认证」的结论。
+- **StrongBox 的 `ProviderException` 捕获只在 StrongBox 那次尝试内。** Plan 先写只捕获 `StrongBoxUnavailableException`；实现额外捕获同一段里的 `ProviderException`，范围仍只包住第一次生成，TEE 和其他 Keystore 错误不被吞掉。Pixel 8 上 StrongBox 直接成功，未实际触发这个异常分支；TEE 回退由 `forceStrongBoxUnavailable=true` 覆盖。
+- **测试读 `KeyInfo` 用 `SecretKeyFactory`。** 设备上 `KeyFactory.getInstance("AES", "AndroidKeyStore")` 报 `NoSuchAlgorithmException`，按 `KeyInfo` 文档改用 `SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")`。这只影响测试，不影响生产代码。
+- **全套仪器测试的一条失败是环境前提。** `SafetyGateDeviceTest` 不自己锁屏，第一次跑时设备已解锁，锁屏节点不存在；同一轮重装后新 uid 也还没在 Magisk 授权。锁屏并授权后单跑通过；PR11 的 9 条仪器测试和其余 33 条均通过。
+- **`clear()` 只删文件，不删 `files/secrets` 目录。** 清除后目录留空；这是 Plan 的顺序（删 `api_key.bin` 和 `.tmp`）的结果。验证结束用 `run-as rmdir files/secrets` 恢复到验证前状态；`删除本机数据` 会连目录一起删除。
+- **手工输入假密钥会出现在 adbd 日志里。** adbd 记录 `input text` 命令本身；应用进程 logcat 对假密钥 0 命中，`ops.jsonl` 未新增密钥行。执行记录不保留密钥内容。
+- **设备测试会卸载应用。** 每次 `connectedDebugAndroidTest` 后按当时的 uid 重装并写 Magisk `policies`；最终 uid 10391。

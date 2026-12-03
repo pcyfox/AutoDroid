@@ -14,6 +14,9 @@ object LocalData {
     /** 密钥文件目录。 */
     const val SECRETS_DIR = "secrets"
 
+    /** 加密后的密钥文件名，放在密钥目录里。删除时用同一常量拼路径。 */
+    const val API_KEY_FILE = "api_key.bin"
+
     /** 已验证说法目录。 */
     const val SKILLS_DIR = "skills"
 

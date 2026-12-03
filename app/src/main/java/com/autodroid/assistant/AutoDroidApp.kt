@@ -3,6 +3,8 @@ package com.autodroid.assistant
 import android.app.Application
 import android.os.Build
 import com.autodroid.assistant.data.AndroidKeystoreAliasEraser
+import com.autodroid.assistant.data.AndroidKeystoreKeyProtector
+import com.autodroid.assistant.data.ApiKeyStore
 import com.autodroid.assistant.data.LocalData
 import com.autodroid.assistant.data.LocalDataEraser
 import com.autodroid.assistant.exec.CommandExecutor
@@ -53,6 +55,10 @@ class AutoDroidApp : Application() {
     lateinit var localDataEraser: LocalDataEraser
         private set
 
+    /** API 密钥文件和 Keystore 别名的唯一入口。界面只读状态，不自己加解密。 */
+    lateinit var apiKeyStore: ApiKeyStore
+        private set
+
     /** 唯一的任务引擎。Activity 只调用它、订阅它，不持有任务。 */
     lateinit var taskEngine: TaskEngine
         private set
@@ -78,6 +84,11 @@ class AutoDroidApp : Application() {
             operationLog = operationLog,
             keystore = AndroidKeystoreAliasEraser(),
             alias = LocalData.KEYSTORE_ALIAS,
+        )
+        apiKeyStore = ApiKeyStore(
+            filesDir = filesDir,
+            protector = AndroidKeystoreKeyProtector(LocalData.KEYSTORE_ALIAS),
+            ioDispatcher = Dispatchers.IO,
         )
         // 状态机在单线程 task 上跑，关 shell 在单线程 stop 上，都不占主线程和 root 线程。
         val taskDispatcher = singleThread("task")
@@ -118,6 +129,7 @@ class AutoDroidApp : Application() {
         appScope.launch { operationLog.prune() }
         appScope.launch { deviceProbe.check() }
         appScope.launch { a11yConfirmationStore.refresh() }
+        appScope.launch { apiKeyStore.refresh() }
     }
 
     /** 守护单线程调度器，写法同 root-shell。随进程退出。 */

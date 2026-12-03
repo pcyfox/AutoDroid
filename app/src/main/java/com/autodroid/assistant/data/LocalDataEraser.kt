@@ -20,10 +20,13 @@ class LocalDataEraser(
     private val alias: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** 五步都做完。某一步失败不打断后面的步骤，全部成功才返回 true。 */
+    /**
+     * 五步都做完。某一步失败不打断后面的步骤，全部成功才返回 true。
+     * 密钥目录删成功后才删别名：文件还在时保留别名，避免留下解不开的密文。
+     */
     suspend fun eraseAll(): Boolean = withContext(ioDispatcher) {
-        val aliasRemoved = runStep { keystore.erase(alias) }
         val secretsRemoved = deleteTree(File(filesDir, LocalData.SECRETS_DIR))
+        val aliasRemoved = if (secretsRemoved) runStep { keystore.erase(alias) } else false
         val skillsRemoved = deleteTree(File(filesDir, LocalData.SKILLS_DIR))
         val logsRemoved = operationLog.delete()
         val a11yRemoved = deleteTree(File(filesDir, LocalData.A11Y_DIR))

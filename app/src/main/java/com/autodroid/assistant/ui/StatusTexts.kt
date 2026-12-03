@@ -1,10 +1,11 @@
 package com.autodroid.assistant.ui
 
 import com.autodroid.assistant.R
+import com.autodroid.assistant.data.ApiKeyState
 import com.autodroid.assistant.probe.A11yConfirmationState
 import com.autodroid.assistant.probe.DeviceStatus
 
-/** 检查清单上的三行文案资源。 */
+/** 检查清单上的五行文案资源。 */
 data class StatusText(
     /** root 那一行。 */
     val root: Int,
@@ -18,16 +19,28 @@ data class StatusText(
     val descriptionArg: String? = null,
     /** 无障碍说明。只在 root 可用且未确认或确认失败时出现。 */
     val a11yDescription: Int? = null,
+    /** API 密钥那一行。 */
+    val apiKey: Int = 0,
+    /** 密钥说明。只在设备可用且未保存时出现。 */
+    val apiKeyDescription: Int? = null,
+    /** 已验证应用那一行。 */
+    val verifiedApps: Int = 0,
+    /** 已验证应用数量，作为行值的格式参数。 */
+    val verifiedAppsArg: Int = 0,
+    /** 已验证应用说明。只在设备可用且清单为空时出现。 */
+    val verifiedAppsDescription: Int? = null,
 )
 
 /**
- * 把设备状态和无障碍确认状态映射成字符串资源。
- * 无 root 的说明需要包名；root 不可用或 SELinux 不对时无障碍说明留空，
- * 否则会和「助手不可用」自相矛盾。行值仍按文件状态显示。
+ * 把设备状态、无障碍确认、密钥状态和已验证应用数量映射成字符串资源。
+ * 无 root 的说明需要包名；设备不可用或检查中时密钥和应用的说明留空，
+ * 否则会和「助手不可用」自相矛盾。行值和数量仍按各自状态显示。
  */
 fun statusTexts(
     status: DeviceStatus,
     a11y: A11yConfirmationState,
+    key: ApiKeyState,
+    verifiedAppCount: Int,
     packageName: String,
 ): StatusText {
     val a11yRow = when (a11y) {
@@ -44,6 +57,20 @@ fun statusTexts(
     } else {
         null
     }
+    val apiKeyRow = when (key) {
+        ApiKeyState.Saved -> R.string.status_saved
+        ApiKeyState.NotSaved -> R.string.status_not_saved
+    }
+    val apiKeyDescription = if (status == DeviceStatus.Available && key == ApiKeyState.NotSaved) {
+        R.string.api_key_missing_message
+    } else {
+        null
+    }
+    val verifiedAppsDescription = if (status == DeviceStatus.Available && verifiedAppCount == 0) {
+        R.string.verified_apps_missing_message
+    } else {
+        null
+    }
     return when (status) {
         DeviceStatus.Checking -> StatusText(
             root = R.string.status_checking,
@@ -51,6 +78,11 @@ fun statusTexts(
             a11y = a11yRow,
             description = R.string.status_checking_description,
             a11yDescription = a11yDescription,
+            apiKey = apiKeyRow,
+            apiKeyDescription = apiKeyDescription,
+            verifiedApps = R.string.status_apps_count,
+            verifiedAppsArg = verifiedAppCount,
+            verifiedAppsDescription = verifiedAppsDescription,
         )
 
         DeviceStatus.Available -> StatusText(
@@ -59,6 +91,11 @@ fun statusTexts(
             a11y = a11yRow,
             description = null,
             a11yDescription = a11yDescription,
+            apiKey = apiKeyRow,
+            apiKeyDescription = apiKeyDescription,
+            verifiedApps = R.string.status_apps_count,
+            verifiedAppsArg = verifiedAppCount,
+            verifiedAppsDescription = verifiedAppsDescription,
         )
 
         DeviceStatus.NoRoot -> StatusText(
@@ -68,6 +105,11 @@ fun statusTexts(
             description = R.string.no_root_message,
             descriptionArg = packageName,
             a11yDescription = a11yDescription,
+            apiKey = apiKeyRow,
+            apiKeyDescription = apiKeyDescription,
+            verifiedApps = R.string.status_apps_count,
+            verifiedAppsArg = verifiedAppCount,
+            verifiedAppsDescription = verifiedAppsDescription,
         )
 
         DeviceStatus.SelinuxNotEnforcing -> StatusText(
@@ -76,6 +118,11 @@ fun statusTexts(
             a11y = a11yRow,
             description = R.string.selinux_not_enforcing_message,
             a11yDescription = a11yDescription,
+            apiKey = apiKeyRow,
+            apiKeyDescription = apiKeyDescription,
+            verifiedApps = R.string.status_apps_count,
+            verifiedAppsArg = verifiedAppCount,
+            verifiedAppsDescription = verifiedAppsDescription,
         )
     }
 }

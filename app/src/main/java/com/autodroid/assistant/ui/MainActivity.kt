@@ -7,6 +7,8 @@ import android.widget.Button
 import android.widget.TextView
 import com.autodroid.assistant.AutoDroidApp
 import com.autodroid.assistant.R
+import com.autodroid.assistant.data.ApiKeyState
+import com.autodroid.assistant.exec.VerifiedApps
 import com.autodroid.assistant.probe.A11yConfirmationState
 import com.autodroid.assistant.probe.DeviceStatus
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,10 @@ class MainActivity : Activity() {
     private lateinit var a11yValue: TextView
     private lateinit var description: TextView
     private lateinit var a11yDescription: TextView
+    private lateinit var apiKeyValue: TextView
+    private lateinit var apiKeyDescription: TextView
+    private lateinit var verifiedAppsValue: TextView
+    private lateinit var verifiedAppsDescription: TextView
     private lateinit var a11yButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +45,10 @@ class MainActivity : Activity() {
         a11yValue = findViewById(R.id.status_a11y_value)
         description = findViewById(R.id.status_description)
         a11yDescription = findViewById(R.id.status_a11y_description)
+        apiKeyValue = findViewById(R.id.status_api_key_value)
+        apiKeyDescription = findViewById(R.id.status_api_key_description)
+        verifiedAppsValue = findViewById(R.id.status_verified_apps_value)
+        verifiedAppsDescription = findViewById(R.id.status_verified_apps_description)
         a11yButton = findViewById(R.id.open_a11y)
         findViewById<Button>(R.id.open_settings).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -52,10 +62,14 @@ class MainActivity : Activity() {
 
         // StateFlow 会重放当前值，所以旋转屏幕不会重新建 shell。
         scope.launch {
-            combine(app.deviceProbe.status, app.a11yConfirmationStore.state) { status, a11y ->
-                status to a11y
-            }.collect { (status, a11y) ->
-                bind(status, a11y)
+            combine(
+                app.deviceProbe.status,
+                app.a11yConfirmationStore.state,
+                app.apiKeyStore.state,
+            ) { status, a11y, key ->
+                Triple(status, a11y, key)
+            }.collect { (status, a11y, key) ->
+                bind(status, a11y, key)
             }
         }
     }
@@ -65,12 +79,14 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** 把状态填进 root、SELinux、无障碍三行和两段说明。没有说明时清空。 */
-    private fun bind(status: DeviceStatus, a11y: A11yConfirmationState) {
-        val texts = statusTexts(status, a11y, packageName)
+    /** 把状态填进五行和四段说明。没有说明时清空；已验证应用只显示数量。 */
+    private fun bind(status: DeviceStatus, a11y: A11yConfirmationState, key: ApiKeyState) {
+        val texts = statusTexts(status, a11y, key, VerifiedApps.packages.size, packageName)
         rootValue.setText(texts.root)
         selinuxValue.setText(texts.selinux)
         a11yValue.setText(texts.a11y)
+        apiKeyValue.setText(texts.apiKey)
+        verifiedAppsValue.text = getString(texts.verifiedApps, texts.verifiedAppsArg)
         val descriptionRes = texts.description
         description.text = if (descriptionRes == null) {
             ""
@@ -80,6 +96,8 @@ class MainActivity : Activity() {
                 ?: getString(descriptionRes)
         }
         a11yDescription.text = texts.a11yDescription?.let { getString(it) } ?: ""
+        apiKeyDescription.text = texts.apiKeyDescription?.let { getString(it) } ?: ""
+        verifiedAppsDescription.text = texts.verifiedAppsDescription?.let { getString(it) } ?: ""
         a11yButton.setText(
             if (a11y == A11yConfirmationState.Confirmed) {
                 R.string.action_reconfirm_a11y
