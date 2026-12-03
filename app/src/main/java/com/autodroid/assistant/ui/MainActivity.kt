@@ -7,14 +7,16 @@ import android.widget.Button
 import android.widget.TextView
 import com.autodroid.assistant.AutoDroidApp
 import com.autodroid.assistant.R
+import com.autodroid.assistant.probe.A11yConfirmationState
 import com.autodroid.assistant.probe.DeviceStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-/** 主界面。订阅进程里那一个设备探针，把状态显示成检查清单。 */
+/** 主界面。订阅设备探针和无障碍确认状态，把状态显示成检查清单。 */
 class MainActivity : Activity() {
 
     /** 跟着这个界面走。界面销毁时取消，不影响进程里正在进行的检查。 */
@@ -22,26 +24,38 @@ class MainActivity : Activity() {
 
     private lateinit var rootValue: TextView
     private lateinit var selinuxValue: TextView
+    private lateinit var a11yValue: TextView
     private lateinit var description: TextView
+    private lateinit var a11yDescription: TextView
+    private lateinit var a11yButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        val app = application as AutoDroidApp
 
         rootValue = findViewById(R.id.status_root_value)
         selinuxValue = findViewById(R.id.status_selinux_value)
+        a11yValue = findViewById(R.id.status_a11y_value)
         description = findViewById(R.id.status_description)
+        a11yDescription = findViewById(R.id.status_a11y_description)
+        a11yButton = findViewById(R.id.open_a11y)
         findViewById<Button>(R.id.open_settings).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
         findViewById<Button>(R.id.open_task).setOnClickListener {
             startActivity(Intent(this, TaskActivity::class.java))
         }
+        a11yButton.setOnClickListener {
+            startActivity(Intent(this, A11yConfirmationActivity::class.java))
+        }
 
         // StateFlow 会重放当前值，所以旋转屏幕不会重新建 shell。
         scope.launch {
-            (application as AutoDroidApp).deviceProbe.status.collect { status ->
-                bind(status)
+            combine(app.deviceProbe.status, app.a11yConfirmationStore.state) { status, a11y ->
+                status to a11y
+            }.collect { (status, a11y) ->
+                bind(status, a11y)
             }
         }
     }
@@ -51,18 +65,27 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    /** 把状态填进 root、SELinux 和说明三行。没有说明时清空说明文字。 */
-    private fun bind(status: DeviceStatus) {
-        val texts = statusTexts(status, packageName)
+    /** 把状态填进 root、SELinux、无障碍三行和两段说明。没有说明时清空。 */
+    private fun bind(status: DeviceStatus, a11y: A11yConfirmationState) {
+        val texts = statusTexts(status, a11y, packageName)
         rootValue.setText(texts.root)
         selinuxValue.setText(texts.selinux)
+        a11yValue.setText(texts.a11y)
         val descriptionRes = texts.description
-        if (descriptionRes == null) {
-            description.text = ""
+        description.text = if (descriptionRes == null) {
+            ""
         } else {
-            description.text = texts.descriptionArg
+            texts.descriptionArg
                 ?.let { getString(descriptionRes, it) }
                 ?: getString(descriptionRes)
         }
+        a11yDescription.text = texts.a11yDescription?.let { getString(it) } ?: ""
+        a11yButton.setText(
+            if (a11y == A11yConfirmationState.Confirmed) {
+                R.string.action_reconfirm_a11y
+            } else {
+                R.string.action_confirm_a11y
+            },
+        )
     }
 }

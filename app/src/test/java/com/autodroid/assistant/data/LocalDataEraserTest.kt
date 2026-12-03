@@ -28,6 +28,8 @@ class LocalDataEraserTest {
         write(root, "skills/verified_phrases.json", "{}")
         write(root, "logs/ops.jsonl", "line\n")
         write(root, "logs/ops.jsonl.tmp", "tmp\n")
+        write(root, "a11y/confirmation.json", "{}")
+        write(root, "a11y/confirmation.json.tmp", "tmp\n")
         write(root, "other.txt", "keep")
         val keystore = FakeKeystore()
 
@@ -37,6 +39,7 @@ class LocalDataEraserTest {
         assertFalse(File(root, "secrets").exists())
         assertFalse(File(root, "skills").exists())
         assertFalse(File(root, "logs").exists())
+        assertFalse(File(root, "a11y").exists())
         assertEquals("keep", File(root, "other.txt").readText())
     }
 
@@ -46,6 +49,7 @@ class LocalDataEraserTest {
         write(root, "secrets/api_key.bin", "secret")
         write(root, "skills/verified_phrases.json", "{}")
         write(root, "logs/ops.jsonl", "line\n")
+        write(root, "a11y/confirmation.json", "{}")
         val keystore = FakeKeystore(failure = IOException("keystore down"))
 
         assertFalse(eraser(root, keystore).eraseAll())
@@ -54,6 +58,7 @@ class LocalDataEraserTest {
         assertFalse(File(root, "secrets").exists())
         assertFalse(File(root, "skills").exists())
         assertFalse(File(root, "logs").exists())
+        assertFalse(File(root, "a11y").exists())
     }
 
     @Test

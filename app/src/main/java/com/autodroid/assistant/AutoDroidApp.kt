@@ -7,11 +7,15 @@ import com.autodroid.assistant.data.LocalData
 import com.autodroid.assistant.data.LocalDataEraser
 import com.autodroid.assistant.exec.CommandExecutor
 import com.autodroid.assistant.exec.RootShell
+import com.autodroid.assistant.exec.ServiceAccessibilityTextInput
 import com.autodroid.assistant.log.OperationLog
 import com.autodroid.assistant.log.UncaughtExceptionLogger
 import com.autodroid.assistant.perception.DumpFile
 import com.autodroid.assistant.perception.ObservationStore
 import com.autodroid.assistant.perception.ScreenDumper
+import com.autodroid.assistant.probe.A11yConfirmationRunner
+import com.autodroid.assistant.probe.A11yConfirmationStore
+import com.autodroid.assistant.probe.AndroidConfirmationChecks
 import com.autodroid.assistant.probe.DeviceProbe
 import com.autodroid.assistant.skill.VerifiedPhrases
 import com.autodroid.assistant.task.StopController
@@ -53,6 +57,14 @@ class AutoDroidApp : Application() {
     lateinit var taskEngine: TaskEngine
         private set
 
+    /** 无障碍确认结果文件的唯一入口。 */
+    lateinit var a11yConfirmationStore: A11yConfirmationStore
+        private set
+
+    /** 无障碍三项确认。只在用户按下确认页的按钮时运行。 */
+    lateinit var a11yConfirmationRunner: A11yConfirmationRunner
+        private set
+
     override fun onCreate() {
         super.onCreate()
         operationLog = OperationLog(
@@ -87,6 +99,17 @@ class AutoDroidApp : Application() {
         )
         // 上次进程可能在 dump 中途被杀，finally 没机会执行。只删这一个固定文件。
         DumpFile.delete(cacheDir)
+        a11yConfirmationStore = A11yConfirmationStore(
+            file = File(filesDir, "${LocalData.A11Y_DIR}/${LocalData.CONFIRMATION_FILE}"),
+            build = Build.DISPLAY,
+            clock = Clock.systemDefaultZone(),
+            ioDispatcher = Dispatchers.IO,
+        )
+        a11yConfirmationRunner = A11yConfirmationRunner(
+            checks = AndroidConfirmationChecks(this, ServiceAccessibilityTextInput()),
+            store = a11yConfirmationStore,
+            scope = appScope,
+        )
         // 先接上崩溃日志，再整理旧日志、检查设备。后两件事互不等待。
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler(
@@ -94,6 +117,7 @@ class AutoDroidApp : Application() {
         )
         appScope.launch { operationLog.prune() }
         appScope.launch { deviceProbe.check() }
+        appScope.launch { a11yConfirmationStore.refresh() }
     }
 
     /** 守护单线程调度器，写法同 root-shell。随进程退出。 */

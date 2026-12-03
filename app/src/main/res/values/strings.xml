@@ -16,6 +16,35 @@
     <string name="no_root_message">助手不可用。Magisk 还没有事先授权 %1$s。请在 Superuser 页授权后再打开。</string>
     <string name="selinux_not_enforcing_message">助手不可用。SELinux 不是 Enforcing。助手不会更改它。</string>
 
+    <string name="label_a11y">无障碍确认</string>
+    <string name="a11y_state_unconfirmed">未确认</string>
+    <string name="a11y_state_confirmed">已确认</string>
+    <string name="a11y_state_failed">确认失败</string>
+    <string name="a11y_unconfirmed_message">root 可用。无障碍还没确认，中文输入不可用。设备通路和本地说法仍可用。</string>
+    <string name="a11y_failed_message">无障碍确认没通过。中文输入不可用，点击继续走 root 的 bounds 中心。</string>
+    <string name="action_confirm_a11y">确认无障碍</string>
+    <string name="action_reconfirm_a11y">重新确认</string>
+
+    <string name="a11y_service_label">AutoDroid 文字输入</string>
+    <string name="a11y_service_description">读取屏幕上的可见控件，向标准输入框写入文字。</string>
+    <string name="title_a11y_confirmation">无障碍确认</string>
+    <string name="a11y_confirmation_explanation">确认会读取一次桌面节点，并向本页输入框写入一段中文。不会点击、截图或上传。</string>
+    <string name="a11y_test_input_hint">第 3 项会写入这个输入框；这里的内容不会保存。</string>
+    <string name="label_a11y_coexists">与 Scene 同时启用</string>
+    <string name="label_a11y_launcher">读取桌面节点</string>
+    <string name="label_a11y_writes">写入中文</string>
+    <string name="a11y_result_unchecked">未检查</string>
+    <string name="a11y_result_passed">通过</string>
+    <string name="a11y_result_failed">没通过</string>
+    <string name="action_start_a11y">开始确认</string>
+    <string name="a11y_running">确认中…</string>
+    <string name="a11y_service_not_connected">无障碍服务还没有连接。请先在系统设置里启用 AutoDroid 的「AutoDroid 文字输入」。</string>
+    <string name="a11y_saved">确认结果已保存。</string>
+    <string name="a11y_save_failed">确认结果没能保存。</string>
+    <string name="action_open_a11y_settings">打开无障碍设置</string>
+    <string name="a11y_last_run">桌面：%1$s，可见节点 %2$d 个。</string>
+    <string name="a11y_last_run_unknown">桌面：没有读到，可见节点 %1$d 个。</string>
+
     <string name="open_settings">设置</string>
     <string name="open_task">任务</string>
     <string name="title_settings">设置</string>
@@ -37,7 +66,7 @@
     <string name="status_data_deleted">本机数据已删除。</string>
     <string name="status_data_delete_failed">删除未完成。</string>
     <string name="confirm_clear_log">将删除全部本机日志，且不能撤销。</string>
-    <string name="confirm_delete_data">将删除 API 密钥、本机日志和已验证说法，且不能撤销。不会卸载应用，也不会撤销 Magisk 授权。</string>
+    <string name="confirm_delete_data">将删除 API 密钥、本机日志、已验证说法和无障碍确认结果，且不能撤销。不会卸载应用，也不会撤销 Magisk 授权。</string>
     <string name="log_empty">还没有日志。</string>
 
     <string name="task_state_label">状态</string>

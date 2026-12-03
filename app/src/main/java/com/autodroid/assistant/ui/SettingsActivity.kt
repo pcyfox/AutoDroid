@@ -65,6 +65,8 @@ class SettingsActivity : Activity() {
             showConfirm(R.string.confirm_delete_data) {
                 scope.launch {
                     val removed = app.localDataEraser.eraseAll()
+                    // 删掉文件后主界面的无障碍行要回到「未确认」。
+                    app.a11yConfirmationStore.refresh()
                     deleteStatus.setText(
                         if (removed) R.string.status_data_deleted else R.string.status_data_delete_failed,
                     )

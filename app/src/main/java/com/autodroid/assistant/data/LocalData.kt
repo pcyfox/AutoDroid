@@ -19,4 +19,10 @@ object LocalData {
 
     /** 已验证说法文件名，放在说法目录里。 */
     const val VERIFIED_PHRASES_FILE = "verified_phrases.json"
+
+    /** 无障碍确认结果目录。 */
+    const val A11Y_DIR = "a11y"
+
+    /** 无障碍确认文件名，放在确认目录里。 */
+    const val CONFIRMATION_FILE = "confirmation.json"
 }

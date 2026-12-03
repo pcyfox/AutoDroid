@@ -441,3 +441,50 @@ PY
 - **确认不写操作日志。** 日志是任务和工具的六字段白名单，确认没有任务序号，也没有工具名；把确认写成日志行会扩大日志语义。结果文件就是确认的记录。
 - **删除确认文案要改。** `confirm_delete_data` 现在只说 API 密钥、本机日志和已验证说法；本 PR 加上无障碍确认结果，否则删除动作会删掉文件但确认框没说。
 - **`confirmation.json` 受 D2D 规则覆盖。** 云备份由 PR1 的 `android:allowBackup="false"` 关闭；Android 12+ 的设备迁移由 `android:dataExtractionRules="@xml/data_extraction_rules"`（`res/xml/data_extraction_rules.xml`）的 `<device-transfer>` 排除全部应用私有文件。本 PR 只新增文件，不新增备份配置；删除本机数据只删应用私有文件，不依赖备份开关。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。验证前 `enabled_accessibility_services` 原值为 `com.omarea.vtools/com.omarea.vtools.AccessibilitySceneMode`，`accessibility_enabled=1`；验证期间用 adb 临时加入 AutoDroid 的服务，结束时写回这两个原值，`dumpsys accessibility` 只剩 Scene。验证过程使用过 uid 10369、10371、10373，均按当时 uid 在 Magisk `policies` 写入 `policy=2`。改动随后提交。
+
+### 实现
+
+- `exec`：`TextInputService` 只保存进程内的服务引用；连接、解绑、销毁都只改引用，事件和中断回调为空。`AccessibilityTextInput` / `ServiceAccessibilityTextInput` 只有连接判断、当前根节点和 `ACTION_SET_TEXT`，节点不缓存。
+- 资源与清单：`res/xml/accessibility_service_config.xml` 只声明窗口状态事件、`flagReportViewIds` 和 `canRetrieveWindowContent`；清单新增 `exported=true`、`BIND_ACCESSIBILITY_SERVICE` 的 service、intent-filter 和 meta-data，以及不导出的确认 Activity；没有 `<uses-permission>`、`<queries>`、前台服务或第二进程。
+- `probe`：确认记录的数据和纯判定（构建号先于三项布尔）；`A11yConfirmationStore` 在 IO 上读写，保存用同目录临时文件加原子替换，构建号不符、坏文件或读失败时把 `confirmation` 置 null；`A11yConfirmationRunner` 固定按第 1 项开始、第 3 项、第 2 项、第 1 项结束的顺序跑，运行期间拒绝第二次开始，结束时复位；`AndroidConfirmationChecks` 读已启用服务列表、启动 HOME 后轮询活动窗口、按 view id 写入并读回。
+- `data`：`LocalData` 增加 `A11Y_DIR`、`CONFIRMATION_FILE`；`LocalDataEraser` 增加第五步删除 `files/a11y`，删除确认文案加入无障碍确认结果。
+- 装配与界面：`AutoDroidApp` 创建 store、runner 并启动 `refresh()`；主界面加无障碍行、说明和按钮，按钮在已确认时改为重新确认；确认页显示三行结果、最近一次运行的桌面包名和可见节点数、保存状态，并说明测试文字不会保存；`SettingsActivity` 在删除后刷新 store。
+- 测试：JVM 新增 `A11yConfirmationTest`、`A11yConfirmationStoreTest`、`A11yConfirmationRunnerTest`，修改 `StatusTextsTest`、`LocalDataEraserTest`；设备测试新增 `TextInputServiceConfigTest` 和真实跑三项的 `A11yConfirmationDeviceTest`。
+
+### 验证结果
+
+| 检查 | 操作 | 结果 |
+| --- | --- | --- |
+| 构建与 JVM 测试 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；290 条全部通过；只出现已有的 D8 API 37 警告 |
+| 新增 JVM 测试 | 同上 | 31 条：`A11yConfirmationTest` 14、`A11yConfirmationRunnerTest` 8、`A11yConfirmationStoreTest` 7，`StatusTextsTest` 由 4 条扩到 6 条，`LocalDataEraserTest` 4 条含新增 a11y 断言 |
+| 运行时依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 kotlin-stdlib、libsu 6.0.0、coroutines-android 1.8.0 及传递依赖；没有网络客户端、AppCompat、Compose |
+| 清单 | `apkanalyzer manifest print`、`aapt2 dump permissions` | 新增一个 service：`exported=true`、`BIND_ACCESSIBILITY_SERVICE`、intent-filter、meta-data；新增确认 Activity，`exported=false`；权限输出只有包名；没有 `uses-permission`、`queries`、receiver、provider、前台服务；`allowBackup=false` |
+| 服务配置 | `aapt2 dump xmltree --file res/xml/accessibility_service_config.xml` | `eventTypes=0x20`（只有窗口状态变化）、`flags=0x10`（只有 `flagReportViewIds`）、`canRetrieveWindowContent=true`；没有手势、按键过滤、通知重要视图或交互窗口标志 |
+| 代码边界 | 检查 `exec/TextInput*.kt`、`probe/A11yConfirmation*.kt`、`probe/AndroidConfirmationChecks.kt`、`ui/A11yConfirmationActivity.kt` | `onAccessibilityEvent` 为空；没有 `ACTION_CLICK`、`performGlobalAction`、`getWindows`、`onKeyEvent`、事件类型读取、`Observation`、`ScreenNode`、`ShellRunner`、网络或 `DeepSeek` |
+| 设备测试（解锁） | `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.autodroid.assistant.safety.SafetyGateDeviceTest` | `Starting 27 tests`，27/27 完成，0 失败；含新增 2 条，其中三项确认真实跑通 |
+| 设备测试（锁屏） | 安装 APK 与 test APK、按 uid 10373 授权、`input keyevent 26` 两次后 `isKeyguardShowing=true`；`am instrument -w -e class com.autodroid.assistant.safety.SafetyGateDeviceTest ...` | `OK (1 test)`，`Time: 2.466` |
+| 服务已启用 | `settings get secure enabled_accessibility_services`、`settings get secure accessibility_enabled`、`dumpsys accessibility` | 列表含 AutoDroid 服务；`accessibility_enabled=1`；Bound services 同时有 Scene 和 AutoDroid 文字输入 |
+| 服务可见 | 打开系统无障碍设置 | 「已下载的应用」下与 Scene 并列出现 AutoDroid 文字输入；描述由设备测试断言含「读取」「写入」、不含「点击」，标签含 AutoDroid |
+| 未确认 | 全新数据启动主界面 | 行值、固定说法和按钮按未确认状态显示；无崩溃 |
+| 三项确认 | 在确认页按开始，等它回到桌面读完再返回 | 三项通过；文件为 `{"build":"CP3A.261005.005","coexistsWithScene":true,"readsLauncherNodes":true,"writesChineseText":true,"confirmedAt":"2026-12-03T21:31:49+08:00"}`；页面显示 `bitpit.launcher` 和 22 个可见节点；主界面变为已确认 |
+| 重新确认 | 再按一次 | 文件整份覆盖，`confirmedAt` 变为 `2026-12-03T21:32:22+08:00`；只有一份文件，没有临时文件 |
+| 服务未连接 | 未启用服务时在确认页按开始 | 显示服务未连接提示；`files` 下没有 a11y 目录 |
+| 确认失败 | 用 `run-as` 写入构建号相同、`readsLauncherNodes=false` 的文件后 force-stop 重开 | 主界面行值与失败固定说法按状态表显示；确认页三行依次为通过、没通过、通过 |
+| 构建号不符 | 写入 `CP3A.261005.000` 的三真文件后重开 | 主界面未确认；确认页三行都是未检查；文件原样保留 |
+| 坏文件 | 写入 `not json` 后重开 | 主界面未确认；确认页三行都是未检查；文件原样保留 |
+| 删除数据 | 放入 `files/other.txt`，设置 → 删除本机数据 | 确认框列出无障碍确认结果；删除后 `files/a11y` 不存在，`other.txt` 内容仍是 `keep`；主界面回到未确认 |
+| 回归 | 主界面、设置页、任务页、日志页 | root 可用、SELinux Enforcing；任务页空闲；日志页在删除后为空；没有新权限或新崩溃 |
+| 恢复设置 | 写回验证前记录的两个原值 | 列表回到只有 Scene，`accessibility_enabled=1`，AutoDroid 服务不再绑定；应用私有目录已清空；随后锁屏 |
+
+### 偏差与记录
+
+- **确认页不能从 adb 直接启动。** 按 Plan 声明为 `exported=false`，shell 的 `am start` 被系统拒绝；设备核对改为从主界面的确认按钮进入。
+- **三项确认的设备测试要用 root 恢复服务绑定。** `am instrument` 启动时会 force-stop 目标进程，Android 把已启用的无障碍服务记为 crashed 并拒绝重绑。`A11yConfirmationDeviceTest` 作为测试夹具用进程内 `RootShell` 临时重写一次 `enabled_accessibility_services` 触发重绑，结束后还原原值；产品代码和确认流程都没有 shell、`settings` 或 `dumpsys` 调用。
+- **设备测试分两轮。** 沿用 PR6 / PR7 的做法：解锁时用 `notClass` 排除 `SafetyGateDeviceTest`，锁屏后单独用 `class` 跑它；两轮合计 28 条，0 失败。锁屏测试需要真实锁屏，不属于 PR8 改动。
+- **`confirmedAt` 固定写出秒。** 使用 `yyyy-MM-dd'T'HH:mm:ssXXX`，秒为 0 时也保留 `:00`，与 Plan 的示例格式一致，`OffsetDateTime.parse` 和核对脚本都能回读。
+- **删除本机数据会同时清掉 a11y 文件和日志。** 最终设备上的应用私有目录为空、状态为未确认；这是删除验证的结果，不是确认失败。
+- **README 的工作区改动已还原。** 执行前 `doc/plans/tech-plan/README.txt` 在工作区缺少最后一行，`git checkout` 恢复后提交不包含它。

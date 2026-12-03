@@ -10,8 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 删除本机数据：Keystore 别名、密钥目录、说法目录、日志目录。
- * 只动这三个目录，不卸载应用，也不清内存里的停止标志。
+ * 删除本机数据：Keystore 别名、密钥目录、说法目录、日志目录、无障碍确认目录。
+ * 只动这四个目录，不卸载应用，也不清内存里的停止标志。
  */
 class LocalDataEraser(
     private val filesDir: File,
@@ -20,13 +20,14 @@ class LocalDataEraser(
     private val alias: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    /** 四步都做完。某一步失败不打断后面的步骤，全部成功才返回 true。 */
+    /** 五步都做完。某一步失败不打断后面的步骤，全部成功才返回 true。 */
     suspend fun eraseAll(): Boolean = withContext(ioDispatcher) {
         val aliasRemoved = runStep { keystore.erase(alias) }
         val secretsRemoved = deleteTree(File(filesDir, LocalData.SECRETS_DIR))
         val skillsRemoved = deleteTree(File(filesDir, LocalData.SKILLS_DIR))
         val logsRemoved = operationLog.delete()
-        aliasRemoved && secretsRemoved && skillsRemoved && logsRemoved
+        val a11yRemoved = deleteTree(File(filesDir, LocalData.A11Y_DIR))
+        aliasRemoved && secretsRemoved && skillsRemoved && logsRemoved && a11yRemoved
     }
 
     /** 一步抛异常就记失败。取消要继续往外抛，不能当成这一步没删掉。 */
