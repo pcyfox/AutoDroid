@@ -152,7 +152,7 @@ class StopController(
 - 第一次请求设置原因并返回 `true`，同时投递一条 `stop:<原因>` 或 `fail:<原因>` 日志。重复请求返回 `false`，不再写日志，已经记录的原因保持不变。
 - `reason` 是 `StateFlow`，后续执行器读 `reason.value` 或订阅它。`clear()` 留给 PR7 在任务开始时调用；PR3 没有界面入口。
 - 停止标志是进程内状态。旋转屏幕和 Activity 重建保持；force-stop 或进程重启清空。日志文件跨进程保留。
-- PR3 的停止按钮只用 `UserStop`。PR16 的悬浮球启用后再加入 `EmergencyStop`。
+- PR3 的停止按钮只用 `UserStop`。PR15 的悬浮球启用后再加入 `EmergencyStop`。
 - PR3 不调用 `Shell.close()`。当前没有任务拥有正在执行的命令，PR2 的 `DeviceProbe.check()` 可能正在用同一条 shell；在检查期间关 shell 会把 root 或 SELinux 状态误判成不可用。PR7 的 `TaskEngine.stop()` 负责在调用线程同步 `Shell.close()`，再把终态写入投递到 `task` 调度器。
 - 停止按钮的界面状态随 `reason` 立即更新，日志行异步追加。PR3 没有任务可停，进程在追加完成前被杀时这一行会丢；停止标志仍然有效。
 - `log.append` 自己吞掉 IO 异常；`request` 的 `launch` 再兜一层其他运行时异常，`CancellationException` 重新抛出，避免 `appScope` 的未捕获处理器结束进程。

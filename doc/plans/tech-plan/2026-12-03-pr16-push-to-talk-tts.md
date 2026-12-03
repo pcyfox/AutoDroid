@@ -1,0 +1,492 @@
+# AutoDroid 按键说话与系统 TTS Tech Plan
+
+- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 16 — 按键说话与系统 TTS」，以及正文的「目标与非目标」（第三档才做系统 `SpeechRecognizer`，按下才听、非常驻麦克风，不做 Porcupine 和热词）「总体结构」（`speech` 与 `overlay` 调用同一套 `task`）「一次任务的时序」（第三档把识别文本送进同一入口；命中本地说法本地执行，否则走云端条件）「任务状态机」（语音不新增状态；任务非空闲时 `start` 拒绝）「工具与模型协议」（`done.summary` 不超过 80 个汉字，只用于任务页和 TTS）「首次使用检查」（不加语音项）「设置」（按键说话和朗读一行；关闭后不申请麦克风前台服务）「失败语义」的停止控制表（第三档麦克风段另加 `microphone` 和 `FOREGROUND_SERVICE_MICROPHONE`；任务前台服务不带麦克风类型）「安全与隐私」（麦克风只在按下之后打开；松手或停止就结束识别并退出前台类型；系统指示器可见）「可观察性」（TTS 只播报 `done.summary` 和停止原因；超过约 80 个汉字只播报「详情在界面上」）「交付与回滚」和 Key Decision 18；`TaskEngine.start`、`TaskRequest`、任务页和停止路径以 `doc/plans/tech-plan/2026-12-03-pr7-tier1-task-engine-wlan.md` 为准，`done.summary`、终态原因、通知和任务前台服务以 `2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准，悬浮球、面板、`overlayUiState` 和 800ms 长按紧急停止以 `2026-12-03-pr15-floating-ball.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Owner：待定
+- Related Coding Plans：无（本 Plan 合并关键实现）
+
+## 背景
+
+PR1 到 PR3 已经在 `com.autodroid.assistant` 里落地：进程内唯一的 `RootShell`、`DeviceProbe` 的 root 与 SELinux 检查、六字段本机日志、`StopController`、`LocalDataEraser`，以及主界面、设置和日志三个界面。当前清单只有这三个 `Activity`，没有权限、`service`、`receiver`、`provider`；`AutoDroidApp` 只建探针、日志、停止标志和删除数据；`StopReason` 只有 `UserStop`；`strings.xml` 只有第一档文案。PR4 到 PR15 目前只有 Tech Plan，代码还没进仓库。
+
+PR16 是第三档的第二步：第一次出现麦克风、`SpeechRecognizer`、系统 TTS 和第二个前台服务（麦克风段）。它不实现五条固定任务（PR14）、悬浮球本体（PR15）和开机拉起（PR17），也不新增工具、模型路径、任务状态或停止原因。
+
+2026-12-03 在本机和目标设备上核对到的事实：
+
+- Pixel 8（shiba），系统 `CP3A.261005.005`，Android 17 / SDK 37，SELinux `Enforcing`，root 域 `u:r:magisk:s0`。
+- dump 一次 2.4–3.5 秒。语音识别从按下到开始听、松手后多久给最终结果，这台设备上还没有数据，列入「核心验证」。
+- 应用还没有麦克风权限、TTS 初始化、`SpeechRecognizer` 或麦克风前台服务。清单里没有 `POST_NOTIFICATIONS`；PR13 的 Plan 按「通知开关不阻止 `startForeground`、只影响通知是否可见」处理，本机未复测。
+- 本机识别服务、TTS 引擎、中文支持和麦克风指示器归属都没有实测。`SpeechRecognizer.isRecognitionAvailable` 在缺少 `<queries>` 时可能为假，TTS 引擎的发现也受同一套包可见性规则影响。
+- 从悬浮窗上方的触摸启动 PR13 的前台服务是否受后台限制，PR15 列为待验证；PR16 的麦克风前台服务走同一条 `SYSTEM_ALERT_WINDOW` 豁免路径。
+
+PR16 的边界固定：
+
+| 本 PR 做 | 本 PR 不做 |
+| --- | --- |
+| 面板里的「按住说话」一行、按下、松手、滑开取消 | 常驻麦克风、热词、Porcupine、自定义识别引擎 |
+| 系统 `SpeechRecognizer`、中文、只取最终结果 | 录音文件、`AudioRecord`、`MediaRecorder`、应用自己上传音频 |
+| 识别结果进现有的 `TaskEngine.start` | 新的任务入口、新的 `TaskRequest` 字段、第二套模型路径 |
+| 麦克风前台服务与 `microphone` 类型，只在按下那段 | 把任务前台服务改成麦克风类型、运行时切换类型 |
+| 系统 TTS 朗读 `done.summary` 和停止原因 | 长文朗读、屏幕文字、任务句子、日志、通知朗读 |
+| 设置行「按键说话和朗读」和麦克风权限申请 | 启动时申请权限、开机拉起、新工具、新状态、新停止原因 |
+
+## 核心目标
+
+1. 按住悬浮球面板里的「按住说话」才打开麦克风：麦克风前台服务就绪后启动系统 `SpeechRecognizer`，松手结束识别；最佳假设非空才交给 `TaskEngine.start`，命中本地说法就本地执行，否则走现有云端条件。空结果、取消、识别错误、超时都不建任务。麦克风只在这一段存在，松手就停麦克风前台服务，取消或错误后立即销毁识别器；设置关闭时没有入口、不启动麦克风前台服务；应用启动不申请麦克风权限。
+2. 系统 TTS 只朗读两种内容：完成任务的 `done.summary`，以及停止或失败的原因。超过 80 个码点的结果只播报「详情在界面上。」，正文留在任务页。不朗读屏幕文字、任务句子、日志或通知。TTS 初始化失败不影响按键说话，设置行写明「朗读不可用」。
+
+## 核心设计
+
+### 范围与边界
+
+- 第三档的入口仍然是悬浮球。语音行放在 PR15 的面板里，浮在别的应用上方也能按；任务页不加第二个语音按钮，避免两套麦克风生命周期。
+- `speech` 包只做识别、麦克风前台服务和朗读。它不读屏幕、不解析 dump、不发模型请求、不持有 shell、不判断本地说法；匹配和云端条件仍由 `TaskEngine.start` 在「检查设备」里决定。
+- 不新增 `TaskState`、`StopReason`、工具、预算或日志事件。识别错误只在面板上显示一句提示，没有任务、没有终态行。
+- 不新增 `TaskRequest` 字段。识别结果就是 `TaskRequest(phrase)`，和固定任务、说法走同一个入口。
+- 不做 `AudioRecord`、`MediaRecorder`、音频文件、热词、常驻监听、开机脚本、Porcupine 或任何自定义识别引擎。系统识别服务可能把音频发到它自己的服务器；应用不额外上传音频。
+- 回滚：PR16 没有 Magisk 模块或开机脚本。关闭「按键说话和朗读」就不再启动麦克风前台服务、不再朗读；卸载应用会一起移除权限和偏好，不撤销 Magisk 授权。
+
+### 依赖
+
+| 依赖 | 本 Plan 消费的入口 | 状态 |
+| --- | --- | --- |
+| PR7 | `TaskEngine.start(TaskRequest)`、`TaskTerminal`、任务序号、日志和任务页 | 只有 Tech Plan，必须先实现 |
+| PR13 | `TaskTerminal.summary`、终态原因、`TaskForegroundService`、通知渠道和 `startForeground` 的写法 | 只有 Tech Plan，必须先实现 |
+| PR15 | `FloatingBallController`、`FloatingPanelView`、`overlayUiState`、`overlay_start_rejected` | 只有 Tech Plan，必须先实现 |
+
+PR4 到 PR12 通过 PR7 / PR13 间接依赖。PR16 只消费这些入口，不修改它们的判定。
+
+### 包与文件
+
+| 文件 | 内容 | 职责 |
+| --- | --- | --- |
+| `speech/PressToTalkController.kt` | `PressToTalkController` | 按下、松手、取消、30 秒上限、识别器生命周期、可用性检查 |
+| `speech/SpeechForegroundService.kt` | `SpeechForegroundService` | 麦克风前台服务、渠道、通知、`startForeground` |
+| `speech/SpeechForegroundController.kt` | `SpeechForegroundController`、`SpeechForegroundState` | 启动服务、等就绪、停止、失败状态 |
+| `speech/SpeechOutput.kt` | `SpeechOutput`、`SpeechOutputState` | TTS 初始化、语言、朗读、音频焦点、关闭 |
+| `speech/SpokenResult.kt` | `SpokenResult`、`spokenResult` | 终态到朗读内容的纯映射，含 80 码点回退 |
+| `speech/RecognizedPhrase.kt` | `recognizedPhrase` | 识别结果到句子的纯映射 |
+| `speech/SpeechSettings.kt` | `SpeechSettings` | 设置开关的持久化和读取 |
+| `speech/SpeechStatus.kt` | `SpeechSettingStatus`、`shouldShowSpeechRow`、`speechSettingStatus` | 面板行和设置行的纯映射 |
+| `speech/SpeechNotice.kt` | `SpeechNotice` | 面板提示的种类，不含任务原因 |
+| `overlay/FloatingPanelView.kt` | 修改 | 语音行、触摸、提示文字 |
+| `overlay/FloatingBallController.kt` | 修改 | 接语音控制器、提交句子、关闭面板、取消 |
+| `overlay/OverlayUiState.kt` | 修改 | `showSpeech` 字段 |
+| `AutoDroidApp.kt` | 修改 | 建语音设置、前台控制器、朗读和按键说话控制器 |
+| `ui/SettingsActivity.kt`、`res/layout/activity_settings.xml` | 修改 | 「按键说话和朗读」开关和状态行 |
+| `res/values/strings.xml` | 修改 | 语音行、提示、通知、朗读固定句 |
+| `AndroidManifest.xml` | 修改 | 麦克风权限、麦克风前台服务、两条 `<queries>` |
+
+`speech` 只 import `task` 的 `TaskTerminal`、`TaskState` 和平台类；不 import `overlay`、`ui`、`exec`、`model`、`tool`、`perception`。`overlay` 和 `ui` 可以 import `speech`。`TaskRequest` 由 `overlay` 在提交句子时构造。
+
+### 入口：面板里的「按住说话」
+
+- 位置：`FloatingPanelView` 的触发小节顶部，触发列表之前。第一行文字「按住说话」，下面一行小字显示这一段的状态或提示。面板其余顺序不变：标题、状态、语音行、触发列表、暂停/恢复、紧急停止、关闭。
+- 只在四个条件同时成立时出现：设置开、识别服务可用、麦克风权限已给、任务处于 `Idle` 或终态。任务非空闲（含暂停和 `Stopping`）时和触发列表一起隐藏，任务终态后重新出现。面板每次打开时重算这四个条件；设置页改过开关后，下一次打开面板生效。
+- 任务引擎在后台，语音行只把句子交给它；面板关闭、球被移除、设置关闭都取消正在进行的这一段。
+- 语音行是独立控件。球的 800ms 长按仍然只调用 `TaskEngine.stop(EmergencyStop)`，语音行不调用 `stop`，也不改变长按阈值；按住语音行多久都不会停止任务。
+- 任务页不加语音按钮。TTS 对任务页、悬浮球触发的任务和本地过程用同一规则：只有 `done.summary` 或停止原因才出声。语音输入只有一个入口。
+- 代价是语音输入依赖悬浮窗权限：没有 `SYSTEM_ALERT_WINDOW` 时面板不存在，设置行写明「悬浮窗未允许，语音入口不可用。」，TTS 仍可用。这一取舍待 Owner 确认。
+
+### 按下、松手与取消
+
+下文把一次按下到收尾叫一段，同一时间只有一段。
+
+| 事件 | 当前状态 | 行为 |
+| --- | --- | --- |
+| `ACTION_DOWN` | `Idle` | 检查设置、识别服务和麦克风权限；通过则先停朗读，再启动麦克风前台服务，进入 `Starting` |
+| 服务就绪 | `Starting` | 在主线程建识别器并 `startListening`，进入 `Listening`；行文「正在听…」 |
+| 服务 5 秒未就绪 | `Starting` | 放弃这一段，提示「语音不可用。」；不建识别器 |
+| `ACTION_UP`，按住 < 300ms | `Listening` | `cancel()`，结束这一段，提示「按住说话，松手结束。」 |
+| `ACTION_UP`，按住 ≥ 300ms | `Listening` | `stopListening()` 并立即停麦克风前台服务，进入 `Finishing`，最多等 2 秒最终结果 |
+| `ACTION_UP` | `Starting` | 放弃这一段，不补听，提示「语音还没准备好。」 |
+| 手指滑出按钮超过 slop，或 `ACTION_CANCEL` | 任意 | `cancel()`，结束这一段，不提示 |
+| 最终结果，松手前或松手后 | `Listening` / `Finishing` | 结束这一段；有可用句子就提交，否则提示「没有听清。」 |
+| 识别错误 | `Listening` / `Finishing` | 结束这一段，按错误表提示，不重试 |
+| 30 秒到 | `Starting` / `Listening` | `cancel()`，结束这一段，提示「说话时间过长，已取消。」 |
+| 2 秒结果超时 | `Finishing` | `cancel()`，结束这一段，提示「没有听清。」 |
+| 面板关闭、球移除、设置关闭 | 任意 | `cancel()`，结束这一段，不提示 |
+
+| 常量 | 值 | 作用 |
+| --- | --- | --- |
+| `MIN_PRESS_MS` | 300 | 短于这个时长的按压当误触，不建任务 |
+| `MAX_LISTEN_MS` | 30_000 | 一段的硬上限，防触摸事件丢失后麦克风留在后台 |
+| `RESULT_TIMEOUT_MS` | 2_000 | 松手后等最终结果的上限 |
+| `SERVICE_READY_TIMEOUT_MS` | 5_000 | 等 `startForeground` 成功，和 PR13 的任务服务一致 |
+| `CANCEL_SLOP` | `ViewConfiguration.getScaledTouchSlop()` | 滑出按钮多远算取消 |
+
+- `ACTION_UP` 发生在 `Finishing` 时什么都不做，避免第二次提交。
+- 一段没有结束时再按下不开始第二段；同一时间只有一个识别器、一个麦克风前台服务。
+- 识别服务可能在松手前就给出最终结果（说话中间停顿）。先结束这一段并提交，松手不再重复提交。
+- 一段结束时按这个顺序收尾：段号加一、`cancel()`（如果还没正常结束）、`destroy()`、停麦克风前台服务、清计时器、`onListeningChanged(false)`。松手时已经先停过服务，`endSegment()` 再调一次是幂等的。有句子时先收尾再 `onPhrase`，任务开始前已经请求停掉麦克风前台服务。段号让取消后迟到的回调变成空操作。
+- 面板里的 `ScrollView` 从语音行起手滚动时，行会收到 `ACTION_CANCEL`，按取消处理；用户从别的区域滚动不受影响。
+- 只处理第一个手指；第二根手指按下或抬起不改变这一段。
+
+### 识别会话
+
+- 可用性只用一个检查：`SpeechRecognizer.isRecognitionAvailable(context)`。为假时设置行显示「本机没有语音识别。」，面板不显示语音行。
+- 每段在应用主线程 `SpeechRecognizer.createSpeechRecognizer(context)`，同一段结束时 `cancel()` 加 `destroy()`，不复用。`SpeechRecognizer` 只在主线程调用，回调也在主线程（创建线程）。
+- `startListening` 的 Intent：
+
+  | 项 | 值 |
+  | --- | --- |
+  | action | `RecognizerIntent.ACTION_RECOGNIZE_SPEECH`（`android.speech.action.RECOGNIZE_SPEECH`） |
+  | `EXTRA_LANGUAGE_MODEL` | `RecognizerIntent.LANGUAGE_MODEL_FREE_FORM` |
+  | `EXTRA_LANGUAGE` | `Locale.SIMPLIFIED_CHINESE.toLanguageTag()`，本机是 `zh-CN` |
+  | `EXTRA_MAX_RESULTS` | `1` |
+  | `EXTRA_PARTIAL_RESULTS` | `false` |
+  | `EXTRA_PREFER_OFFLINE` | `true` |
+  | `EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS` | `2000` |
+
+- 不用 `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` 的 Activity 入口，不弹系统识别对话框；只用 `SpeechRecognizer`。
+- `EXTRA_PREFER_OFFLINE` 和静音长度都是提示，识别服务可以不遵守。前者用来优先本机识别，后者减少说话中间停顿就结束；设备上按实际行为记录。
+- 只看 `RESULTS_RECOGNITION` 的第 0 条。`trim()` 后为空就是没有结果。系统给了 `CONFIDENCE_SCORES` 也不设数值阈值：分数是可选的，不同识别服务不一致，自造阈值会把正常句子静默丢掉。低置信度由识别服务用 `ERROR_NO_MATCH` 表达。
+- `onPartialResults` 不显示、不提交；面板不出现半句文字。
+- 识别错误：
+
+  | `onError` | 面板提示 | 建任务 |
+  | --- | --- | --- |
+  | `ERROR_NO_MATCH`、`ERROR_SPEECH_TIMEOUT` | 没有听清。 | 否 |
+  | `ERROR_RECOGNIZER_BUSY` | 语音识别忙，请稍后再试。 | 否 |
+  | `ERROR_INSUFFICIENT_PERMISSIONS` | 没有麦克风权限。 | 否 |
+  | `ERROR_NETWORK`、`ERROR_NETWORK_TIMEOUT`、`ERROR_SERVER`、`ERROR_CLIENT`、`ERROR_AUDIO`、其余 | 语音不可用。 | 否 |
+
+- `cancel()` 之后迟到的 `onError`（常见是 `ERROR_CLIENT`）按段号丢弃。
+- `createSpeechRecognizer` 或 `startListening` 抛 `IllegalStateException`、`SecurityException` 时，按「语音不可用。」收尾，不崩溃、不重试。
+
+### 结果路由
+
+- `recognizedPhrase(results)` 只取第 0 条，去掉首尾空白；空串或只有空白返回 null。不截断、不改写、不做同音替换。
+- 有句子时，面板先关闭（和 PR15 的触发项一样，避免面板盖住第一次观察），再由 `appScope.launch { taskEngine.start(TaskRequest(phrase)) }` 提交。主线程不等待任务。
+- 不走 `startProcedure`：识别结果只有句子，没有过程名。说「打开 WLAN」时，`start` 在「检查设备」里按本地说法命中 `OpenWlan`，过程名由引擎取，不由语音层拼。
+- 本地说法优先、未命中再走云端条件，都是 `TaskEngine` 在「检查设备」里的现有顺序。语音层不先匹配、不检查密钥、不检查无障碍，也不读屏幕。
+- `start` 返回 null 时沿用 PR15 的「任务未开始。」；不分配任务、不写日志、不改状态。任务里的 `ApiKeyMissing` 等终态由引擎按 PR13 处理，语音层不另加原因。
+- 识别文本不写日志、不进通知、不在面板回显；提交后临时变量丢掉。任务页照旧不显示句子（PR7）。
+- 识别结果只有识别器给的句子，不拼接当前屏幕、不读 `Observation`、不带 `done.summary`。
+
+### 麦克风前台服务与权限
+
+`AndroidManifest.xml` 增加：
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+<queries>
+    <intent>
+        <action android:name="android.speech.RecognitionService" />
+    </intent>
+    <intent>
+        <action android:name="android.intent.action.TTS_SERVICE" />
+    </intent>
+</queries>
+
+<service
+    android:name=".speech.SpeechForegroundService"
+    android:exported="false"
+    android:foregroundServiceType="microphone"
+    android:stopWithTask="false" />
+```
+
+- `FOREGROUND_SERVICE` 和 `SYSTEM_ALERT_WINDOW` 已由 PR13 / PR15 加入，本 PR 不重复。不加 `POST_NOTIFICATIONS`、receiver、provider、`BOOT_COMPLETED` 或 `QUERY_ALL_PACKAGES`。
+- 两条 `<queries>` 是平台在 Android 11 以后发现识别服务和 TTS 引擎所需的 intent 查询，不枚举安装包。架构的「`<queries>` 只列出已经写进已验证应用清单的包名」没有覆盖这两条，列入「风险与决策」，待 Owner 决定是否补进架构。
+
+服务与通知：
+
+- `SpeechForegroundService` 只负责前台类型和通知，不建识别器、不持有 shell、不发模型请求、不写日志；识别器在 `PressToTalkController` 里。
+- 渠道 id `speech`，名称「语音输入」，重要性 `IMPORTANCE_LOW`，无声音、无振动、不显示角标；在服务 `onCreate` 里幂等创建。
+- 通知 id 固定为 2（任务通知是 1）；标题「AutoDroid 语音」，正文「正在听…」；`setOngoing(true)`、`setOnlyAlertOnce(true)`、`setShowWhen(false)`、`setCategory(Notification.CATEGORY_SERVICE)`；小图标用平台自带的 drawable。没有动作按钮，不显示识别文本、任务句子、摘要或屏幕文字。
+- `onStartCommand` 在返回前调用 `startForeground(2, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)`，成功后才通知控制器 `Ready`。返回 `START_NOT_STICKY`，进程被杀后不自动重启。
+- 控制器状态：`Stopped`、`Starting`、`Ready`、`Unavailable`。`start()` 先置 `Starting` 再 `startForegroundService`；`stop()` 调 `stopService`，幂等；`onDestroy` 移除通知。
+- 顺序固定：按下 → 启服务 → `Ready` → `startListening`。服务没就绪就不打开识别器，避免没有麦克风前台类型时访问麦克风。
+- 结束顺序：松手 → `stopListening()` → `stopService`（麦克风这一段结束）；最终结果或 2 秒超时后再 `destroy()`。正常松手后麦克风指示应在 2 秒内消失，服务不再出现在 `dumpsys activity services`。
+
+失败处理：
+
+| 失败点 | 行为 |
+| --- | --- |
+| `startForegroundService` 抛 `ForegroundServiceStartNotAllowedException`、`SecurityException` | 不建识别器；提示「语音不可用。」；不重试、不换启动方式 |
+| `startForeground` 抛异常（含类型或权限问题） | 服务 `stopSelf()`；控制器置 `Unavailable`；提示；不换类型重试 |
+| 5 秒内没到 `Ready` | `stopService`；提示；不建识别器 |
+| 服务被系统停止 | 控制器回 `Stopped`；下一次按下重新启动 |
+
+- 没有任务时也允许这一段前台服务，它只服务按下说话，不依赖 PR13 的任务服务。PR13 的服务仍是 `specialUse`、不带麦克风；任务开始前已经请求停掉麦克风前台服务，两个通知不会长期并存。
+- 麦克风指示：识别期间系统显示指示器；归属可能是本应用，也可能是系统识别服务，设备上记录实际显示的应用名，不把「显示 AutoDroid」当成验收条件。松手、取消、错误后指示必须消失。
+- 后台启动与 while-in-use：面板浮在别的应用上时，应用进程在后台。麦克风前台服务能否启动依赖 `SYSTEM_ALERT_WINDOW` 的可见窗口豁免；本机未验证。失败时语音入口不可用，不绕过限制、不改成先启动识别器。
+- `POST_NOTIFICATIONS` 不在架构的权限清单里，本 PR 不申请。系统通知关闭时，前台服务仍能运行，通知可能只在任务管理器里可见；麦克风指示器仍是用户可见的信号。若 Owner 要求通知抽屉里一定看得到，需要补权限，这属于架构修改。
+
+### 朗读
+
+- `SpeechOutput` 由 `AutoDroidApp` 持有，跟进程同寿命。设置打开时 `setEnabled(true)`：创建 `TextToSpeech(context, listener)`，状态 `Initializing`；初始化成功后 `setLanguage(Locale.SIMPLIFIED_CHINESE)`，返回 `LANG_MISSING_DATA` 或 `LANG_NOT_SUPPORTED` 时置 `Unavailable`；再设置 `AudioAttributes`（`USAGE_ASSISTANT`、`CONTENT_TYPE_SPEECH`）和 `UtteranceProgressListener`。
+- 朗读触发：订阅 `TaskEngine.lastTerminal`，丢掉订阅时的第一个重放值（`lastTerminal` 在新任务开始时清空，所以之后每个值都是新终态）。只在设置打开时订阅。
+- 朗读内容只有 `spokenResult(terminal)` 的返回值：
+
+  | 终态 | 朗读 |
+  | --- | --- |
+  | `Completed`，`summary` 非空且不超过 80 个码点 | `summary` 原文 |
+  | `Completed`，`summary` 超过 80 个码点 | 详情在界面上。 |
+  | `Completed`，`summary` 为 null 或空 | 不朗读 |
+  | `Stopped`，有原因 | 已停止：`<原因>`。 |
+  | `Failed`，有原因 | 失败：`<原因>`。 |
+  | `Stopped` / `Failed`，原因为 null（契约外） | 不朗读 |
+  | 非终态 | 不朗读 |
+
+- 只朗读 `done.summary` 和停止原因；本地 WLAN 过程没有 `done.summary`，完成时不出声，任务页显示完成。
+
+- 80 按 Unicode 码点算，和 PR13 校验 `done.summary` 的口径一致（`codePointCount`）。PR13 已经拒绝超过 80 的摘要，这里的回退是保护，不靠它处理正常路径。
+- 停止原因用枚举名，和任务页、日志同一套词（例如 `UserStop`、`DumpFailed`）。中文原因名不在架构里，不另造；若 Owner 要中文朗读，需要先补一份原因词表。
+- 不做长文朗读：不读屏幕文字、任务句子、说法、日志、通知、`reasoning_content`，也不把摘要和原因拼成一段。
+- 音频焦点：朗读前请求 `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`，`UtteranceProgressListener` 的 `onDone` / `onError` / `onStop` 里放弃焦点；焦点被别的应用拿走时 `stop()`；请求被拒就不朗读，不重试。
+- 新的终态到来时先 `stop()` 再读，`QUEUE_FLUSH`，不排队。按下说话时也先 `stop()`，避免朗读盖住说话。
+- TTS 还在 `Initializing` 时到达的终态直接跳过，不排队、不补读；初始化完成后只读之后的新终态。
+- 初始化失败：状态 `Unavailable`，没有朗读、没有崩溃、没有重试循环；设置行写「朗读不可用。」，按键说话不受影响。关闭设置或进程结束时 `shutdown()`；`Application.onTerminate` 在真机上不保证调用，不依赖它。
+- TTS 不写日志，不把摘要或朗读文本写进 `ops.jsonl`，不进通知。
+
+### 设置行
+
+- `SettingsActivity` 的「任务」小节加一个 `Switch`，文字「按键说话和朗读」，下面一行状态。放在停止当前任务之后、数据小节之前。任务页不加。
+- 默认关闭（存储里没有键时为 false）。开启过一次后写进 `SharedPreferences` 的 `speech` 文件、键 `enabled`；这是本 PR 新增的偏好存储，架构的数据表没有偏好行，列入「风险与决策」。
+- 打开：如果 `RECORD_AUDIO` 还没授予，由 `SettingsActivity.requestPermissions` 申请一次。授予后写 true 并 `SpeechOutput.setEnabled(true)`；拒绝后保持 false，状态写「没有麦克风权限。」。不在应用启动、主界面或悬浮球里申请权限，悬浮球没有 Activity，也不跳系统设置页。
+- 关闭：取消正在进行的这一段，`SpeechOutput.setEnabled(false)`，不再启动麦克风前台服务。
+- `onResume` 重算状态：识别服务、麦克风权限、悬浮窗权限、TTS 状态都读当时的值。TTS 还在初始化时按可用处理，初始化失败后才显示「朗读不可用。」，避免每次打开设置都闪一下。
+
+| 存储状态与条件 | 状态行 | 开关 |
+| --- | --- | --- |
+| 关 | 打开后按住悬浮球面板里的「按住说话」。 | 识别服务存在时可打开 |
+| 开，没有识别服务 | 本机没有语音识别。 | 可关闭，不能再打开 |
+| 开，没有麦克风权限 | 没有麦克风权限。 | 可关闭；重新打开会再申请一次 |
+| 开，悬浮窗未允许 | 悬浮窗未允许，语音入口不可用。 | 可关闭；朗读仍可用 |
+| 开，朗读不可用 | 朗读不可用。 | 可关闭；按键说话仍可用 |
+| 开，全部可用 | 空 | 可关闭 |
+
+- 状态优先级固定：没有识别服务 → 没有麦克风权限 → 悬浮窗未允许 → 朗读不可用。一次只显示第一条，不堆多句。
+- 开关的可用性：`recognizerAvailable || storedEnabled`。识别服务不存在且当前是关时，开关置灰；已经在开的状态仍然可以关掉。
+- 「删除本机数据」不改这个开关，也不清偏好；架构的删除清单里没有设置项。若 Owner 要求删除后回到关闭，需要在 `LocalData` 里加一行，本 Plan 不默认采用。
+- 首次使用检查不加语音项；检查清单仍只有 root、SELinux、构建号、无障碍、密钥和已验证应用。
+
+### 与 PR15、任务状态机的关系
+
+- 语音行是独立控件，和球的长按无关。长按 800ms 仍是 `TaskEngine.stop(EmergencyStop)`；按住语音行不停止任务，点语音行也不会触发紧急停止。
+- 任务非空闲时语音行和触发列表一起隐藏。暂停中的任务不能从语音开始第二个任务，只能恢复或停止；`TaskEngine.start` 在非空闲时返回 null，语音层按「任务未开始。」处理。
+- `TaskState` 仍是十个值，`StopReason` 不新增成员。识别失败不是任务终态，不写日志、不进任务页。
+- `OverlayUiState` 增加 `showSpeech`，`overlayUiState(state, terminal, paused, hasTriggers, speechReady)` 计算它；PR15 的 `OverlayUiStateTest` 同步加参数和用例。语音行的「正在听…」和提示由 `FloatingPanelView` 单独维护，`apply(uiState)` 不覆盖。
+- 面板关闭、球被移除、权限被撤销时取消正在进行的这一段；任务和通知栏停止不受影响。
+- 语音行继承面板的 `importantForAccessibility = NO_HIDE_DESCENDANTS`，不进 dump、也不进 TalkBack。这是 PR15 已有的取舍；语音功能对 TalkBack 不可用，列入「风险与决策」。
+
+## 关键实现
+
+1. 改 `AndroidManifest.xml`：加 `RECORD_AUDIO`、`FOREGROUND_SERVICE_MICROPHONE`、`speech.SpeechForegroundService`（类型 `microphone`），加识别服务和 TTS 引擎两条 `<queries>`；不加 `POST_NOTIFICATIONS`、receiver、provider。
+
+2. 新建 `speech/SpeechSettings.kt`：`SharedPreferences` 的 `speech` 文件、键 `enabled`，默认 false；`var enabled` 读写；不缓存进程级副本。
+
+3. 新建 `speech/SpeechForegroundService.kt`：
+   - 渠道 `speech`、通知 id 2、标题和正文按「麦克风前台服务与权限」；
+   - `onCreate` 创建渠道；`onStartCommand` 先 `startForeground(2, notification, FOREGROUND_SERVICE_TYPE_MICROPHONE)`，再通知 `AutoDroidApp.speechForeground.onReady()`；异常时 `onUnavailable()` 并 `stopSelf()`；
+   - `onDestroy` 移除通知并通知控制器 `onStopped()`；不碰识别器、任务和 shell。
+
+4. 新建 `speech/SpeechForegroundController.kt`：
+   - 构造参数 `context`、`appScope`；`StateFlow<SpeechForegroundState>`；`suspend fun start(): Boolean`、`stop()`、`onReady()`、`onStopped()`、`onUnavailable()`；
+   - `start()` 在 `appScope` 的协程里最多等 5 秒 `Ready`，不阻塞主线程；超时或异常返回 false 并 `stopService`；
+   - `stop()` 幂等，停止后状态回 `Stopped`。
+
+5. 新建 `speech/SpeechNotice.kt`：`enum class SpeechNotice { Disabled, NoPermission, NoRecognizer, NotReady, TooShort, NotHeard, Busy, Unavailable, TooLong }`；每种对应一条字符串，不含任务原因。
+
+6. 新建 `speech/RecognizedPhrase.kt`：`fun recognizedPhrase(results: List<String>?): String?`，只取第 0 条，`trim()` 后为空返回 null。
+
+7. 新建 `speech/SpokenResult.kt`：`sealed interface SpokenResult`（`Summary`、`Stopped`、`Failed`、`DetailsOnScreen`）和 `fun spokenResult(terminal: TaskTerminal, limit: Int = 80): SpokenResult?`；终态之外和没有摘要的完成返回 null；长度用 `codePointCount`。
+
+8. 新建 `speech/SpeechOutput.kt`：
+   - `SpeechOutputState { Off, Initializing, Ready, Unavailable }`；
+   - `setEnabled(true)` 初始化 TTS、设置语言和音频属性、启动 `lastTerminal` 收集；`setEnabled(false)` 取消收集并 `shutdown()`；
+   - `stop()` 停当前朗读并放弃焦点；`speak(result)` 按 `SpokenResult` 取字符串，`QUEUE_FLUSH`；
+   - 焦点请求和 `UtteranceProgressListener` 按「朗读」一节；所有 TTS 调用在主线程，回调切回主线程只做状态清理。
+
+9. 新建 `speech/SpeechStatus.kt`：
+   - `enum class SpeechSettingStatus { Off, NoRecognizer, NoMicPermission, OverlayDenied, TtsUnavailable }`；
+   - `shouldShowSpeechRow(enabled, recognizerAvailable, micGranted, taskIdleOrTerminal)`；
+   - `speechSettingStatus(enabled, recognizerAvailable, micGranted, overlayAllowed, ttsAvailable)`，按固定优先级。
+
+10. 新建 `speech/PressToTalkController.kt`：
+    - 构造参数：`context`、`appScope`、`foreground`、`settings`、`onPhrase: (String) -> Unit`、`onNotice: (SpeechNotice) -> Unit`、`onListeningChanged: (Boolean) -> Unit`、`stopSpeaking: () -> Unit`；
+    - `press()`：检查设置、`isRecognitionAvailable`、`RECORD_AUDIO`；通过后 `stopSpeaking()`、进入 `Starting`，在 `appScope` 里调 `foreground.start()`；返回 false 时发对应提示；
+    - 服务 `Ready` 后在主线程建识别器、`startListening`、进入 `Listening`；服务就绪回调先看段号，松手前已经取消的段不建识别器；`release()`、`cancel()`、5 秒 / 2 秒 / 30 秒计时器按「按下、松手与取消」；
+    - 段号保护迟到回调；`onResults` 走 `recognizedPhrase`，非空时先 `endSegment()` 再 `onPhrase`；结束统一走一个私有 `endSegment()`（`cancel()`、`destroy()`、`foreground.stop()`、清计时器）；
+    - `isReady()` 供面板判断是否显示语音行。
+
+11. 改 `overlay/FloatingPanelView.kt`：
+    - 触发小节顶部加「按住说话」行和一行提示；`setOnTouchListener` 处理 DOWN/MOVE/UP/CANCEL，滑出 slop 取消；只处理第一个手指；
+    - 回调 `onSpeechPress`、`onSpeechRelease`、`onSpeechCancel`；`setSpeechVisible(visible)`、`setSpeechListening(listening)`、`setSpeechNotice(notice)`；
+    - 打开面板和每次按下时清空上一次的提示；`apply(uiState)` 只改可见性，不改语音行的提示文字。
+
+12. 改 `overlay/FloatingBallController.kt`：
+    - 构造参数加 `speech: PressToTalkController`；`overlayUiState` 传 `speech.isReady()`；
+    - 语音行按下、松手、取消转给 `speech`；`onPhrase` 先 `closePanel()`，再 `appScope.launch { taskEngine.start(TaskRequest(phrase)) }`，null 时沿用「任务未开始。」；
+    - `detach()`、`closePanel()`、权限撤销时 `speech.cancel()`；
+    - 不改变长按、暂停/恢复和触发项的行为。
+
+13. 改 `overlay/OverlayUiState.kt`：`OverlayUiState` 加 `showSpeech`，`overlayUiState` 加 `speechReady` 参数；`showSpeech = speechReady && (Idle 或终态)`。
+
+14. 改 `AutoDroidApp.kt`：
+    - 在日志、停止标志、删除数据之后建 `SpeechSettings`、`SpeechForegroundController`，字段名 `speechSettings`、`speechForeground`；
+    - `taskEngine` 建好后建 `SpeechOutput`（字段 `speechOutput`），按设置 `setEnabled(...)`；
+    - 建 `PressToTalkController`（字段 `pressToTalk`），再把它传给 `FloatingBallController`；
+    - 顺序保证 `SpeechForegroundService` 被拉起时 `speechForeground` 已经存在。
+
+15. 改 `ui/SettingsActivity.kt`、`res/layout/activity_settings.xml`：
+    - 任务小节加 `Switch` 和状态 `TextView`；开关监听里做权限申请和 `SpeechOutput.setEnabled`；
+    - `onRequestPermissionsResult` 处理允许和拒绝；`onResume` 重算状态；
+    - 不加跳转系统设置、不加二次弹窗、不在启动时申请。
+
+16. 改 `res/values/strings.xml`：加「按住说话」、提示、状态、通知和朗读固定句。资源名按现有命名核对，文字为准；已有同文资源复用。
+
+17. 加测试：`speech/RecognizedPhraseTest.kt`、`speech/SpokenResultTest.kt`、`speech/SpeechStatusTest.kt`，改 `overlay/OverlayUiStateTest.kt`；加 `androidTest/speech/SpeechManifestTest.kt`、`androidTest/speech/SpeechForegroundServiceTest.kt`。
+
+18. 构建、JVM 测试、仪器测试、设备检查，按「核心验证」逐条记录；不提交。
+
+文件结构：
+
+```text
+app/src/main/java/com/autodroid/assistant/
+├── AutoDroidApp.kt                 （修改）
+├── speech/
+│   ├── PressToTalkController.kt
+│   ├── RecognizedPhrase.kt
+│   ├── SpeechForegroundController.kt
+│   ├── SpeechForegroundService.kt
+│   ├── SpeechNotice.kt
+│   ├── SpeechOutput.kt
+│   ├── SpeechSettings.kt
+│   ├── SpeechStatus.kt
+│   └── SpokenResult.kt
+├── overlay/
+│   ├── FloatingBallController.kt   （修改）
+│   ├── FloatingPanelView.kt        （修改）
+│   └── OverlayUiState.kt           （修改）
+└── ui/
+    └── SettingsActivity.kt         （修改）
+
+app/src/main/res/
+├── layout/activity_settings.xml    （修改：语音开关和状态）
+└── values/strings.xml              （修改：语音文案）
+
+app/src/main/AndroidManifest.xml    （修改：麦克风权限、service、queries）
+
+app/src/test/java/com/autodroid/assistant/
+├── speech/
+│   ├── RecognizedPhraseTest.kt
+│   ├── SpokenResultTest.kt
+│   └── SpeechStatusTest.kt
+└── overlay/OverlayUiStateTest.kt   （修改：showSpeech）
+
+app/src/androidTest/java/com/autodroid/assistant/
+└── speech/
+    ├── SpeechForegroundServiceTest.kt
+    └── SpeechManifestTest.kt
+```
+
+## 核心验证
+
+### 条件
+
+- Pixel 8（shiba）已连接，系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`，Magisk 已给 `com.autodroid.assistant` 授权。
+- PR4 到 PR15 已按各自 Plan 实现并合并；`TaskEngine`、任务页、通知栏停止、悬浮球面板和五条固定任务可用。
+- 设备已解锁、通知栏收起；悬浮窗 appops 已允许；云端入口可用时密钥、无障碍确认和通知栏停止都已就绪。
+- 设备上装有可用的系统识别服务和中文 TTS；验证前记录 `SpeechRecognizer.isRecognitionAvailable` 和 TTS 引擎名，装不上就停，不换第三方引擎。
+- debug APK，`run-as` 可读 `files/`；验证前记下 `ops.jsonl` 的行数；`RECORD_AUDIO` 初始为未授予。
+- JDK 17、SDK Platform 37.0、Gradle wrapper 9.3.1、AGP 9.1.1。
+
+### JVM 测试
+
+| 测试 | 覆盖 | 预期 |
+| --- | --- | --- |
+| `RecognizedPhraseTest` 取句 | 一条、两条、null、空列表、首条空白、首条带首尾空格、超长句子 | 只取第 0 条；`trim()`；空白或 null 返回 null；第二条不顶替首条；长句原样返回 |
+| `SpokenResultTest` 摘要 | `Completed` 加正常摘要、null、空串、只有空格 | 正常摘要返回 `Summary`；其余返回 null（不朗读） |
+| `SpokenResultTest` 长度 | 80 码点、81 码点、80 个 emoji、81 个 emoji | 80 返回 `Summary`；81 返回 `DetailsOnScreen`；按码点不是按 UTF-16 长度 |
+| `SpokenResultTest` 停止和失败 | `Stopped` 加 `UserStop`、`Failed` 加 `DumpFailed`、原因为 null | `Stopped("UserStop")`、`Failed("DumpFailed")`；null 原因返回 null，不朗读 |
+| `SpokenResultTest` 非终态 | `Observing`、`RequestingModel`、`Stopping` | 返回 null，不朗读 |
+| `SpeechStatusTest` 面板行 | 设置开/关、识别可用/不可用、权限有/无、任务空闲/运行 | 四项全真才显示；任一为假不显示 |
+| `SpeechStatusTest` 设置状态 | 关闭、无识别、无权限、悬浮窗未允许、朗读不可用、全部可用 | 依次得到 `Off`、`NoRecognizer`、`NoMicPermission`、`OverlayDenied`、`TtsUnavailable`、null |
+| `SpeechStatusTest` 优先级 | 无识别加无权限、无权限加悬浮窗拒绝、悬浮窗拒绝加朗读不可用 | 只返回优先级最高的一条 |
+| `OverlayUiStateTest` 语音行 | `Idle`、运行中、暂停、`Stopping`、终态，`speechReady` 真/假 | 只有 `Idle` 和终态且 `speechReady` 为真时 `showSpeech` 为真；暂停和 `Stopping` 为假 |
+| 构建 | 编译、清单、依赖 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` 通过；运行时依赖不变；清单符合「关键实现」第 1 条 |
+
+### 仪器测试
+
+| 测试 | 操作 | 预期 |
+| --- | --- | --- |
+| `SpeechManifestTest` 权限 | 读 `PackageInfo.requestedPermissions` | 有 `RECORD_AUDIO`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MICROPHONE`、`SYSTEM_ALERT_WINDOW`；没有 `POST_NOTIFICATIONS` |
+| `SpeechManifestTest` 服务类型 | 读两个 `ServiceInfo` | `SpeechForegroundService` 的 `foregroundServiceType` 含 `FOREGROUND_SERVICE_TYPE_MICROPHONE`，`exported=false`；`TaskForegroundService` 仍是 `FOREGROUND_SERVICE_TYPE_SPECIAL_USE`，不含麦克风 |
+| `SpeechForegroundServiceTest` 启动 | 先 `uiAutomation.grantRuntimePermission` 给 `RECORD_AUDIO`，启动 `MainActivity` 让应用在前台，再调 `speechForeground.start()` | 状态到 `Ready`；`dumpsys activity services` 里服务 `isForeground=true`、类型 microphone；通知 id 2 在 `activeNotifications` 里 |
+| `SpeechForegroundServiceTest` 停止 | `stop()`，再 `stop()` 一次 | 服务不再是前台；通知 id 2 消失；第二次 stop 不抛异常 |
+| `SpeechForegroundServiceTest` 通知内容 | 读活动通知 | 只有「AutoDroid 语音」和「正在听…」；没有识别文本、句子、摘要或屏幕文字 |
+
+### 设备检查
+
+| 检查 | 操作 | 预期 |
+| --- | --- | --- |
+| 首启不申请权限 | 全新安装后打开主界面和设置 | 没有麦克风权限对话框；`dumpsys package` 里 `RECORD_AUDIO` 未授予；logcat 没有权限请求 |
+| 开启设置 | 设置里打开「按键说话和朗读」 | 系统弹一次麦克风权限；允许后开关为开；面板出现「按住说话」 |
+| 拒绝权限 | 关掉再开，在系统对话框里拒绝 | 开关回到关；状态「没有麦克风权限。」；面板没有语音行；不崩溃 |
+| 按住与指示 | 按住「按住说话」，说「打开 WLAN」 | 麦克风指示出现，记录系统显示的应用名；面板「正在听…」；`dumpsys activity services` 里 `SpeechForegroundService` 前台、类型 microphone；通知 id 2 存在 |
+| 松手结束 | 松手 | 服务随即停止；麦克风指示 2 秒内消失；通知消失；没有识别器残留 |
+| 本地命中 | 说「打开 WLAN」 | 面板先关；WLAN 过程按 PR7 运行；日志没有识别文本，只有过程行和终态 |
+| 云端命中 | 云端条件可用时说一条固定任务 | 走 PR13 / PR14 的云端任务；失败按现有原因；语音层不新增原因 |
+| 空结果 | 按住不说话，松手 | 「没有听清。」；不建任务；没有终态行；日志行数不变 |
+| 短按 | 快速点一下，短于 300ms | 「按住说话，松手结束。」；不建任务；指示最多闪一下 |
+| 滑开取消 | 按住后滑出按钮再松手 | 取消；不建任务；指示消失 |
+| 30 秒上限 | 按住超过 30 秒 | 自动取消；提示；指示消失 |
+| 无持续麦克风 | 松手后等 10 秒，再跑一个任务 | 指示不再出现；任务运行期间没有麦克风；`SpeechForegroundService` 不在服务列表 |
+| TTS 完成 | 跑本地 WLAN 到完成，再跑一条带 `done.summary` 的云端任务 | 本地完成不朗读（没有摘要）；云端任务听到摘要原文；摘要不超过 80 码点；通知和日志里没有摘要 |
+| TTS 停止 | 任务运行中按停止 | 听到「已停止：UserStop。」；只有一行终态 |
+| TTS 关闭 | 关闭设置 | 不再朗读；面板语音行消失；没有麦克风服务 |
+| 朗读不可用（可选） | 临时换一个不存在的默认 TTS 引擎，重开应用，再恢复原引擎 | 设置行「朗读不可用。」；按键说话仍可用；不崩溃 |
+| 任务运行中 | 任务运行或暂停时打开面板 | 没有语音行；长按球仍是 `EmergencyStop`；语音行不停止任务 |
+| 清单 | `apkanalyzer manifest print`、`aapt2 dump permissions` | 有麦克风和麦克风前台服务权限、microphone 服务、两条 queries；没有 `POST_NOTIFICATIONS`、receiver、provider；`allowBackup=false` |
+| 回归 | 触发固定任务、暂停/恢复、通知栏停止、任务页停止 | 与 PR15 / PR13 一致；没有新崩溃 |
+
+### 命令
+
+```bash
+# 构建、JVM 测试、依赖和清单
+./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest
+./gradlew :app:dependencies --configuration debugRuntimeClasspath
+apkanalyzer manifest print app/build/outputs/apk/debug/app-debug.apk
+aapt2 dump permissions app/build/outputs/apk/debug/app-debug.apk
+
+# 权限和识别服务
+adb -s <pixel-serial> shell dumpsys package com.autodroid.assistant | grep -A6 RECORD_AUDIO
+adb -s <pixel-serial> shell appops get com.autodroid.assistant RECORD_AUDIO
+
+# 麦克风前台服务、通知和录音状态（字段按设备实际输出核对）
+adb -s <pixel-serial> shell dumpsys activity services com.autodroid.assistant | grep -A12 SpeechForegroundService
+adb -s <pixel-serial> shell dumpsys notification --noredact | grep -i -A6 autodroid
+adb -s <pixel-serial> shell dumpsys audio | grep -i -A6 record
+
+# 日志和仪器测试（仪器测试会卸载应用；跑完重装并按当时 uid 重新授权）
+adb -s <pixel-serial> shell run-as com.autodroid.assistant cat files/logs/ops.jsonl
+./gradlew :app:connectedDebugAndroidTest
+```
+
+`dumpsys audio` 的具体段名和 `appops` 的录音中状态在 Android 17 上未实测；设备检查以麦克风指示器和服务状态为准，命令只做记录。
+
+### 失败判定
+
+应用在启动时申请麦克风权限、面板在没有按住时打开麦克风、松手或取消后麦克风指示不消失、识别器在段结束后仍存在、麦克风前台服务不是 `microphone` 类型、任务前台服务被改成麦克风类型、服务在任何非按下时段运行、识别结果为空仍建任务、识别文本被改写或拼接屏幕文字、识别文本进入日志或通知、语音层新增停止原因或任务状态、`SpeechRecognizer` 之外出现第二套识别引擎、加入 Porcupine / 热词 / 录音文件 / 开机脚本、TTS 朗读摘要和停止原因之外的内容、TTS 朗读超过 80 码点的正文、TTS 初始化失败导致崩溃、设置默认打开或启动时弹权限框、长按球被语音行复用、点语音行能停止任务、PR15 / PR13 回归，任一条出现，PR16 都不算完成。
+
+## 风险与决策
+
+- **语音入口放在悬浮球面板，不放在任务页。** 第三档的入口是悬浮球，面板已经能浮在别的应用上；任务页要先打开应用，且会变成第二套麦克风生命周期。代价是语音依赖悬浮窗权限，没有悬浮窗时只有 TTS。若 Owner 更愿意在任务页放按钮（权限申请和前台启动都更简单），只改面板和设置两处，识别、路由和朗读不变。此 UX 待 Owner 确认。
+- **默认关闭，偏好存 `SharedPreferences`。** 架构只写了设置项和「关闭后不申请麦克风前台服务」，没有写默认值。默认关闭让「应用启动不申请麦克风权限」成立：用户只有在设置里打开时才看到一次权限对话框。偏好文件 `speech` 不在架构的数据表里；若 Owner 要求进数据表或跟随「删除本机数据」，需要补一行。默认值和存储位置待 Owner 确认。
+- **语音音频可能离开手机。** 系统识别服务由系统或 Google 提供，音频由它处理，应用只拿到文字；`EXTRA_PREFER_OFFLINE` 是提示，不能保证本地识别。架构的数据一节只列了「控件文本」和「任务句子」，没有语音音频。若 Owner 要求语音也不出手机，需要确认本机识别服务能离线工作，或把这一条补进架构；本 Plan 不新增自建识别，也不承诺音频不出手机。
+- **TTS 读枚举名。** 停止原因直接用任务页和日志同一套枚举名（`UserStop`、`DumpFailed`），不另造中文原因表。若 Owner 要「已停止：使用者停止」这样的中文，需要先在架构里补原因词表；本 Plan 不私自翻译。
+- **`POST_NOTIFICATIONS` 不申请。** 和 PR13 一致：前台服务能启动，系统通知关闭时通知可能只在任务管理器里出现，麦克风指示器仍然可见。若 Owner 要求通知抽屉里一定有「正在听」，需要补权限，这属于架构修改。
+- **后台启动麦克风前台服务依赖悬浮窗豁免。** 面板浮在别的应用上时，应用在后台；Android 12 以后的前台服务限制允许有可见悬浮窗的应用启动前台服务，本机未验证。失败时语音入口不可用，设置行给提示；不先启动识别器绕过前台类型，也不改任务服务。
+- **按下后服务没就绪就松手会丢这一句。** 冷进程、服务启动慢或系统忙时，5 秒内没到 `Ready` 就放弃这一段，不补听、不缓存。设备检查记录实际就绪时间；若经常超过 1 秒，需要 Owner 决定是否改成「按下即先开识别器再补前台服务」（会违反「麦克风只在前台类型下使用」，不默认采用）。
+- **松手就停前台服务后，结果回调是否还到。** 本 Plan 按架构「松手就退出这段前台类型」在 `stopListening()` 后立刻停服务，识别结果由应用进程继续接收；这台设备上没有验证过停服务后是否还会回调。结果丢失时记录实际行为，不改成把麦克风类型留在后台；是否接受「松手后没有结果」由 Owner 决定。
+- **麦克风指示器归属未实测。** 系统可能把指示器算在识别服务（Google）而不是 AutoDroid 上。验收只看「按住时出现、松手后消失」，记录显示的应用名；不把「显示 AutoDroid」写成要求。
+- **`<queries>` 与架构的清单规则冲突。** 架构写「`<queries>` 只列出已经写进已验证应用清单的包名」，但 Android 11 以后 `SpeechRecognizer` 和 TTS 引擎需要 `android.speech.RecognitionService` 和 `android.intent.action.TTS_SERVICE` 的 intent 查询，否则可能发现不了服务。本 Plan 加这两条，不枚举包；待 Owner 确认是否补进架构。
+- **识别服务不由产品控制。** 识别质量、是否联网、是否显示自己的界面都取决于系统服务；本 Plan 不换引擎、不做 Porcupine，也不承诺离线。设备上如果识别服务不可用，PR16 的语音部分不算完成，TTS 仍可单独验证。
+- **识别文本和摘要不落盘。** 和 PR13 的日志白名单一致；语音层没有新的日志事件。若以后要排查识别问题，只能靠设备上的临时 logcat，不能把识别文本写进 `ops.jsonl`。
+- **悬浮窗权限是语音入口的前置。** 没有 `SYSTEM_ALERT_WINDOW` 时没有面板，也就没有按键说话；TTS 仍然工作。若 Owner 认为语音不应依赖悬浮窗，需要把入口移到任务页，见第一条。
+- **面板对无障碍不可见。** 语音行继承 PR15 的 `NO_HIDE_DESCENDANTS`，TalkBack 读不到，也不能按。单设备产品的取舍，和悬浮球一致；若 Owner 要求语音可被 TalkBack 使用，需要把语音行移出面板或改无障碍暴露策略，同时处理 dump 污染。
+- **依赖顺序。** PR16 依赖 PR4 到 PR15 的代码，这些现在只有 Tech Plan。实现顺序必须是 PR4 → … → PR15 → PR16；PR15 落地前只能写不依赖面板和 `TaskEngine` 的纯函数与测试。
+- **仪器测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；按当时 uid 在 Magisk 重新授权，并重新给 `SYSTEM_ALERT_WINDOW` 和 `RECORD_AUDIO`。
