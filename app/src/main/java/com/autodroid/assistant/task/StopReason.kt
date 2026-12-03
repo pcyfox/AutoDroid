@@ -25,4 +25,19 @@ enum class StopReason(val isFailure: Boolean) {
 
     /** 一次观察的节点数超过上限。 */
     NodeLimit(false),
+
+    /** 当前构建号不等于命令目录记录的构建号，不跑旧命令。 */
+    BuildMismatch(false),
+
+    /** 节点编号不属于调用方期望的观察，或点击前前台包与目标不一致。 */
+    NodeIdExpired(false),
+
+    /** 包名未安装或不在已验证应用清单里。 */
+    AppNotVerified(false),
+
+    /** 单条命令超过 15 秒，shell 已被关掉。 */
+    CommandTimeout(true),
+
+    /** 命令退出码非 0，或按目录规则不允许空 stdout 却为空。 */
+    CommandFailed(true),
 }

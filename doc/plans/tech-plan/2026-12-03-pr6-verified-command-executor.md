@@ -605,3 +605,74 @@ adb -s <pixel-serial> shell 'pm list packages com.google.android.deskclock'
 - **测试夹具命令不是产品命令。** `getprop`、恢复亮度 / 音量的命令只在 `androidTest` 里用，不进 `VerifiedCommands`，也不出现在生产代码；`am start -a android.settings.SETTINGS` 已是 `open_settings` 的产品记录，测试复用它，不再算夹具命令。
 - **点击和前台核对是两次 shell 调用。** 中间屏幕可能变化，这是 R4 接受的虚拟触摸边界；点击后的观察负责发现没有变化。执行器不轮询、不缩短等待，也不在失败后换第二条前台命令重试。
 - **`<queries>` 不在 PR6 加。** 包名查询由 PR16 或架构统一处理；PR6 的 `launch_app` 走 root 的 `cmd package resolve-activity` 和 `am start`，不依赖包可见性声明，清单继续保持不加 `<queries>`。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。使用 debug APK；`connectedDebugAndroidTest` 每次跑完会卸载应用，中间重装和最终回归用过的应用 uid 有 10359、10361、10363、10365、10367、10369，每个都按当时的 uid 在 Magisk `policies` 写入 `policy=2`。改动在工作区，随后提交。
+
+### 实现
+
+- `exec/CommandCatalog.kt`：`VerifiedCommand`（四个字段）和 `render`（命名占位符，只接受 `Int`、`VerifiedApps` 清单原字符串和整串通过 `parseResolvedComponent` 的组件；缺参数、多参数、类型不对、残留花括号都抛 `IllegalArgumentException`）；`VerifiedCommands` 是 `internal object`，只有一处 `VERIFIED_BUILD = "CP3A.261005.005"`、私有工厂、15 条记录、`all` 和 `isBuildVerified`。命令总表与 Plan 的命令表逐条一致，没有增删。
+- `exec/CommandOutput.kt`：`commandError`（超时优先，退出码非 0，空 stdout 按 `allowsEmptyStdout`）、`parseForegroundPackage`、`parseBrightnessPercent`、`BrightnessMode` / `parseBrightnessMode`、`VolumeLevel` / `parseVolume`、`parseResolvedComponent`。
+- `exec/TapTarget.kt`：`TapTarget`、`TapResolution`、`resolveTapTarget`。编号不存在返回 `NodeIdExpired`，沿父编号找最近可点击祖先，父编号缺失或成环返回 `NotClickable`，目标 bounds 为空返回 `EmptyBounds`，中心点用整数除法。
+- `exec/CommandExecutor.kt`：`ExecResult`、`ExecError`、`CommandExecutor(shell, build)`，入口为 `pressKey`、`tapNode`、`swipe`、`launchApp`、`openSettings`、`readBrightness`、`readBrightnessMode`、`setBrightness`、`readVolume`、`setVolume`；私有 `run` 做构建号双重检查、渲染、执行和判定，`readForegroundPackage` 把读取失败统一成 `ForegroundUnavailable`。`tapNode` 先比较 `ObservationStore.currentObservationId()`，再解析编号和祖先。`openSettings` 与 `launchApp` 的启动都要求 stdout 含 `Status: ok`。`exec` 不 import `task`，不写日志。
+- `exec/PressKey.kt`：`Home`、`Back`、`Recents`、`Enter` 和各自的 `logName`。
+- `exec/VerifiedApps.kt`：时钟和 AutoDroid 两个包，`verifiedPackage` 只返回清单原字符串。
+- `task/StopReason.kt`：在 PR5 的六个成员之后追加 `BuildMismatch`、`NodeIdExpired`、`AppNotVerified`（`isFailure=false`）和 `CommandTimeout`、`CommandFailed`（`isFailure=true`），没有加没有生产者的成员。
+- 测试：新增 JVM 8 个类 85 条（`CommandCatalogTest` 13、`CommandOutputTest` 8、`ForegroundPackageTest` 7、`TapTargetTest` 8、`BrightnessParseTest` 4、`VolumeParseTest` 7、`VerifiedAppsTest` 4、`CommandExecutorTest` 34）；新增设备测试 9 个类 18 条，另加 `ExecDeviceSupport.kt` 放夹具命令。
+- 未改 `AndroidManifest.xml`、`app/build.gradle.kts`、权限、`<queries>`、PR1–PR5 的源码；工作区里唯一的已跟踪文件改动是 `task/StopReason.kt`。
+
+### 验证结果
+
+| 检查 | 实际命令 | 实际结果 |
+| --- | --- | --- |
+| 构建 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；只出现已有的 D8 API 37 警告 |
+| JVM 测试 | 同上，读 `app/build/test-results/testDebugUnitTest/*.xml` | 190 条全部通过，0 失败、0 跳过：原有 105 条，新增 85 条（清单见上） |
+| 运行时依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 kotlin-stdlib 2.2.10、libsu core 6.0.0、coroutines-android 1.8.0 及传递依赖；没有新增库 |
+| 清单与构建文件 | `git diff -- app/src/main/AndroidManifest.xml app/build.gradle.kts`、`git status --short` | 两个文件无改动；没有新权限、`<queries>`、组件或依赖 |
+| 命令字符串集中 | `rg -n 'input \|settings \|cmd \|dumpsys \|pm \|am start\|monkey ' app/src/main` 并排除 `CommandCatalog.kt`（表格里的竖线按 Markdown 转义，shell 里是 `|`） | 无输出；命令字符串只在 `exec/CommandCatalog.kt` |
+| 设备测试（解锁） | `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.autodroid.assistant.safety.SafetyGateDeviceTest` | `Starting 23 tests`，23/23 完成，0 失败，1 分 15 秒；含新增 18 条和已有的 `RootShellTest` 3、`ScreenDumperDeviceTest` 1、`AndroidKeystoreAliasEraserTest` 1 |
+| 设备测试（锁屏） | `input keyevent 26` 两次后 `isKeyguardShowing=true`；安装 APK、按 uid 授权；`./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.autodroid.assistant.safety.SafetyGateDeviceTest` | `Starting 1 tests`，1/1 通过，8 秒；锁屏下 instrumentation 正常启动 |
+| 构建号 | `getprop ro.build.display.id`；`BuildGateDeviceTest` 读 `Build.DISPLAY` | 两者都是 `CP3A.261005.005`；`isBuildVerified` 为真；错误构建号的执行器返回 `BuildMismatch` |
+| 亮度恢复 | 测试前 `cmd display get-brightness --unit percentage` 为 `49.9634`、模式 `1`；测试后 `settings get system screen_brightness_mode` 与 `cmd display get-brightness` | 最终模式 `1`，亮度随环境光变为 `65.24808`；`settings get system screen_brightness` 前后都是 `16` |
+| 音量恢复 | 测试前 `cmd media_session volume --stream 3 --get` 最后一行是 `[V] volume is 0 in range [0..25]`；测试后同命令 | 最终 `volume is 0 in range [0..25]`，与测试前一致 |
+| 重装与回归 | `installDebug`、`dumpsys package` 读 uid、`magisk --sqlite` 授权、`am start -W -n com.autodroid.assistant/.ui.MainActivity`，逐页 dump 只取 resource-id 和文字 | 最终 uid 10369，`policy=2`；主界面 root「可用」、SELinux「Enforcing」，有 `open_settings`；设置页有 `view_log`、`clear_log`、`stop_task`、`delete_data`；日志页是 `LogActivity`，显示「还没有日志。」 |
+| 前台包边界（通知栏） | 时钟前台，`cmd statusbar expand-notifications` 后运行前台读取 | `topResumedActivity=ActivityRecord{51079689 u0 com.google.android.deskclock/com.android.deskclock.DeskClock t586}`，仍是应用包名 |
+| 前台包边界（锁屏） | 时钟前台，锁屏（`isKeyguardShowing=true`）后运行前台读取 | `ResumedActivity: ActivityRecord{51079689 u0 com.google.android.deskclock/com.android.deskclock.DeskClock t586}`；执行器只按包名比较，锁屏拒绝由 PR5 负责 |
+| 日志 | 最终重装后打开日志页 | 「还没有日志。」；PR6 不写日志事件，没有 stdout / stderr / 控件文字入库 |
+
+命令目录逐条真机结果：
+
+| id | 设备测试 | 实际结果 |
+| --- | --- | --- |
+| `press_home` | `PressKeyDeviceTest.homeReturnsToLauncher` | 退出成功；前台包与 `cmd package resolve-activity ... HOME` 解析出的 `bitpit.launcher` 相等 |
+| `press_back` | `PressKeyDeviceTest.backLeavesSettings` | 退出成功；前台包不再是 `com.android.settings` |
+| `press_recents` | `PressKeyDeviceTest.recentsChangesTheScreen` | 退出成功；前后两次 dump 结构不同，前台为 `com.google.android.apps.nexuslauncher/.com.android.quickstep.RecentsActivity` |
+| `press_enter` | `PressKeyDeviceTest.enterIsAcceptedOnSettingsSearch` | 退出成功；搜索页前台正常 |
+| `tap` | `TapDeviceTest.clickableRowAndTextChildAreTapped` | 点击设置首页整行后结构变化并进入下一层；再点一个不可点击文字节点的可点击祖先成功 |
+| `swipe` | `SwipeDeviceTest.swipeScrollsSettings` | 退出成功；设置首页前后两次 dump 结构不同 |
+| `foreground_package` | `ForegroundPackageDeviceTest` 三条 | 时钟、设置、键盘打开三种状态都读到对应包名；键盘打开时读 `com.google.android.settings.intelligence`，不是 `doubaoime` |
+| `resolve_activity` | `LaunchAppDeviceTest` | 时钟和 AutoDroid 都解析出 `<包名>/<组件>`；未列包和不存在的包返回 `AppNotVerified` |
+| `start_activity` | `LaunchAppDeviceTest` | 两个包启动输出都含 `Status: ok`，启动后前台包等于目标包名 |
+| `open_settings` | `OpenSettingsDeviceTest` | 从桌面、搜索子页和本应用前台调用都落到 `SettingsHomepageActivity`；输出含 `Status: ok` |
+| `read_brightness` | `BrightnessDeviceTest` | 自动亮度开、关两种状态都读取成功；自动亮度开着时的读数只记录、不比较 |
+| `read_brightness_mode` | `BrightnessDeviceTest` | 读到 `On` / `Off`，与 `settings get system screen_brightness_mode` 一致 |
+| `write_brightness` | `BrightnessDeviceTest` | 模式 `1` 时返回 `AutoBrightnessOn`，模式仍为 `1`；模式 `0` 时写 40，读回在 40 ± 1；写入后模式仍为 `0` |
+| `read_volume` | `VolumeDeviceTest` | 读到 `0..25`，当前 0 |
+| `write_volume` | `VolumeDeviceTest` | 写 1 后读回 1；写 26 返回 `VolumeOutOfRange` 且读回不变；恢复 0 后读回 0 |
+
+### 偏差与记录
+
+- **`PressKey` 单独放 `exec/PressKey.kt`。** Plan 的文件表把 `PressKey` 写在 `CommandExecutor.kt` 里，本次按实现范围拆成单独文件，枚举内容和行为不变。
+- **Android 的 ICU 正则不接受单个转义的 `{`。** `CommandCatalog` 的占位符正则最初写成 `\{([A-Za-z0-9_]+)}`，JVM 测试通过，但第一次设备测试在 `VerifiedCommands` 初始化时报 `PatternSyntaxException`；改成 `[{]([A-Za-z0-9_]+)[}]`，`ACTIVITY_RECORD` 也改成 `[{]`，两端一致后设备测试通过。
+- **设备测试方法的返回类型。** 第一次设备运行有 4 个测试类报 `initializationError`：`= runBlocking { ... }` 的最后一个表达式不是 `Unit` 时，JUnit 认为方法不是 void。测试方法改成显式 `: Unit`，JVM 代码未改。
+- **搜索页的动作名。** 本机构建上 `am start -a android.settings.SEARCH_SETTINGS` 报 `unable to resolve Intent`；`android.settings.APP_SEARCH_SETTINGS` 解析到 `com.google.android.settings.intelligence/.modules.search.SearchActivity`。设备测试改用后者，键盘打开时前台包是 `com.google.android.settings.intelligence`，不是 Plan 推测的某一个设置包；断言仍保证不是输入法。
+- **`open_settings` 的 `Status: ok` 检查落在执行器。** Plan 的命令表要求退出 0 且 stdout 含 `Status: ok`，评审给出的两个选项里选了“和 `start_activity` 一样检查”；`CommandExecutorTest` 覆盖有和没有 `Status: ok` 两条，设备上三次调用都通过。
+- **第一次失败的设备运行把自动亮度留在了 `0`。** 那次在 `BrightnessDeviceTest` 的 `finally` 里走 `setBrightness` 时触发正则初始化异常，`if (originalMode == "1") writeMode(1)` 没有执行；发现后用 `settings put system screen_brightness_mode 1` 恢复到测试前的 `1`，随后两次完整设备运行都由 `finally` 自动恢复并断言模式等于测试前值。最终设备模式为 `1`。
+- **锁屏测试仍拆成两轮。** 与 PR5 相同：解锁时用 `notClass` 排除 `SafetyGateDeviceTest`，锁屏时用 `class` 只跑它；两轮合计 24 次设备测试执行，0 失败。
+- **新增 `androidTest` 夹具文件 `ExecDeviceSupport.kt`。** 只放 `getprop`、`am start -a android.settings.APP_SEARCH_SETTINGS`、`am force-stop com.google.android.settings.intelligence`、`settings get` / `settings put`、`dumpsys input_method`、HOME 解析和 dump 辅助；产品命令目录没有因此增加记录。
+- **桌面包名不写死。** `PressKeyDeviceTest` 用 `cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME` 取当前桌面包再比较，没有把 `bitpit.launcher` 写进断言常量。
+- **亮度和音量的写入设备测试都用了与测试前不同的值。** 音量测试前是 0，写入 1，读回 1 后恢复 0；亮度测试前模式 1，拒绝路径确认不写，模式 0 后写入 40，读回通过 40 ± 1 容差，再恢复原亮度值（取整后的 50）和模式 1。
+- **手工检查里的锁屏前台读取读到的是锁屏下面的时钟。** 锁屏和通知栏展开时 `dumpsys activity activities | grep -m1 ResumedActivity` 仍返回应用 ActivityRecord；这些状态下的拒绝由 PR5 安全闸负责，PR6 只按包名比较，和 Plan 的边界一致。
+- **命令字符串检查只命中目录文件。** 为满足这条守卫，把 `CommandOutput.kt` 和 `CommandExecutor.kt` 注释里出现的命令原文改成不含 `settings ` / `cmd ` / `am start` 的表述；行为未改。
+
