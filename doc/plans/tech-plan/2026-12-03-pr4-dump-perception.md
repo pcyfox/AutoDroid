@@ -351,3 +351,52 @@ PR4 不新增延迟目标。dump 的 2.4–3.5 秒来自架构的测量，单条
 - **不加 `--compressed`。** 这个选项没有被本机验证过，而且可能裁掉安全闸要看的节点。需要压缩时先在这台手机上对比压缩前后的节点集合，再另做决定。
 - **启动清理只删一个固定文件。** 它不扫描缓存目录，也不接 `LocalDataEraser`。如果 root 写的残留文件应用删不掉，第一次 dump 的预删除也会失败并返回 `Failed`；这是可见的失败，不静默解析旧 XML。
 - **PR4 没有界面。** dump 通路由 JVM 测试和设备测试驱动，PR7 才把它接到任务页。这样 PR4 可以独立审查，不把任务引擎或安全闸提前做进来。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`，root 域 `u:r:magisk:s0`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。手工核对时应用 uid 为 10349，设备测试卸载重装后为 10351，两次都在 Magisk `policies` 写入 `policy=2`。改动在工作区，随后提交。
+
+### 实现
+
+- `perception`：`ScreenModel.kt`（`Bounds`、`ScreenNode` 15 字段、`Observation`、`isHollow`）、`DumpResult.kt`（`Success` / `Failed` / `Cancelled`）、`DumpFile.kt`（`ui-dump.xml`、`inCache`、`delete`）、`DumpParser.kt`（DOM 前序编号、父编号、字段缺省、`editable` 规则）、`ScreenDumper.kt`（预删除、预创建、`uiautomator dump`、文件检查、解析、`finally` 删除、观察编号）、`ObservationStore.kt`（`replace` / `node` / `currentObservationId`）。
+- `AutoDroidApp.onCreate`：`localDataEraser` 初始化之后、两个 `appScope.launch` 之前调用 `DumpFile.delete(cacheDir)`，只删固定文件。
+- 测试：`DumpParserTest` 15 条、`ScreenDumperTest` 11 条、`ObservationStoreTest` 6 条、`HollowTest` 7 条；设备测试 `ScreenDumperDeviceTest` 1 条。
+- 未改清单、未加依赖、未加权限或组件；`perception` 不 import `task`。
+
+### 验证结果
+
+| 检查 | 实际命令 | 实际结果 |
+| --- | --- | --- |
+| 构建 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL in 3s`；只有已有的 D8 API 37 警告 |
+| JVM 测试 | 同上，读 `app/build/test-results/testDebugUnitTest/*.xml` | 75 条全部通过：原有 36 条，新增 `DumpParserTest` 15、`ScreenDumperTest` 11、`ObservationStoreTest` 6、`HollowTest` 7；0 失败、0 跳过 |
+| 运行时依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 kotlin-stdlib 2.2.10、libsu 6.0.0、coroutines-android 1.8.0 及传递依赖 |
+| 清单 | `aapt2 dump permissions`、`aapt2 dump badging`、`aapt2 dump xmltree --file AndroidManifest.xml` | 无权限；三个 Activity（`MainActivity` 导出，`SettingsActivity`、`LogActivity` 不导出）；无 service / receiver / provider；min/target 37；`allowBackup=false`，`dataExtractionRules=@0x7f040000` |
+| 安装与授权 | `adb -s 38291FDJH00BSK install -r app/build/outputs/apk/debug/app-debug.apk`；`dumpsys package` 读 `appId=10349`；`magisk --sqlite` 写 `uid=10349\|policy=2` | 安装成功；`SELECT * FROM policies` 返回 `uid=10349\|policy=2\|until=0\|logging=1\|notification=1` |
+| 手工可读性（设备测试前） | `su --mount-master -c "ls -ldZ .../cache"` | `drwxrws--x 2 u0_a349 u0_a349_cache u:object_r:app_data_file:s0:c93,c257,c512,c768` |
+| 预创建 | `run-as ... rm -f cache/ui-dump.xml`；`run-as ... touch cache/ui-dump.xml`；`run-as ... ls -lZ cache/ui-dump.xml` | `-rw-rw-rw- 1 u0_a349 u0_a349_cache u:object_r:app_data_file:s0:c93,c257,c512,c768 0` |
+| root dump | `su --mount-master -c "uiautomator dump /data/user/0/com.autodroid.assistant/cache/ui-dump.xml"` | `UI hierchary dumped to: /data/user/0/com.autodroid.assistant/cache/ui-dump.xml` |
+| dump 文件属主与标签 | `su --mount-master -c "ls -lZ .../cache/ui-dump.xml"` | `-rw-rw-rw- 1 u0_a349 u0_a349_cache u:object_r:app_data_file:s0:c93,c257,c512,c768 5689 ...`；属主仍是应用 uid，标签与父缓存目录一致，root 覆盖了预创建的同一 inode |
+| 应用读取 | `run-as com.autodroid.assistant head -c 200 cache/ui-dump.xml` | 输出以 `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">` 开头，`package="com.autodroid.assistant"` |
+| 应用删除真实 dump | `run-as com.autodroid.assistant rm -f cache/ui-dump.xml`；`su --mount-master -c "ls -l .../cache/ui-dump.xml"` | 删除成功；`ls` 返回 `No such file or directory` |
+| 最终命令形状 | 查看 `ScreenDumper.DUMP_COMMAND` | 整行是 `uiautomator dump <cacheDir>/ui-dump.xml`；没有 `su -c`、`--compressed`、重定向或后置命令；未追加 `chmod` / `restorecon` |
+| 设备测试 | `./gradlew :app:connectedDebugAndroidTest` | `Starting 5 tests on Pixel 8 - 17`，5/5 通过、0 失败；`ScreenDumperDeviceTest.consecutiveDumpsProduceObservations` 耗时 7.578 秒，两次 `read()` 都成功，`observationId` 为 1、2，id 为 1..N，父编号有效，找到 `AutoDroid` 标题和 `settings` 按钮且 bounds 非空，每次结束后文件不存在；跑完应用已卸载 |
+| 重装与再授权 | `install -r`；`dumpsys package` 读 `appId=10351`；`magisk --sqlite` 写 `uid=10351\|policy=2` | 安装成功；授权行写入并回读一致 |
+| 启动清理 | root `echo leftover > .../cache/ui-dump.xml`（属主 `root u0_a351_cache`，`-rw-r--r--`，9 字节）；`am force-stop`；`am start -W MainActivity`；`su -c "ls -l .../cache/ui-dump.xml"` | 文件不存在（`No such file or directory`）；启动 `Status: ok`，`TotalTime: 328`；没有崩溃；`run-as ls -lR cache` 为空 |
+| 回归：主界面 | `uiautomator dump` 后读 text | `AutoDroid`、`设备状态`、`root` `可用`、`SELinux` `Enforcing`、`设置` |
+| 回归：设置页 | 点「设置」后 dump | `本机日志`、`查看日志`、`清空日志`、`任务`、`停止当前任务`、`没有正在执行的任务。`、`数据`、`删除本机数据` |
+| 回归：日志页 | 点「查看日志」后 dump | 标题 `本机日志`，内容 `还没有日志。`；`topResumedActivity` 为 `.ui.LogActivity` |
+| 无共享存储 | `run-as ... ls -lR cache`；`ls -l /sdcard/ui*.xml` | 应用缓存只有过临时 `cache/ui-dump.xml`，核对后缓存为空；`/sdcard` 上没有本 PR 写出的 dump（`/sdcard/ui.xml` 是 2026-11-26 评估留下的旧文件，时间戳早于本 PR） |
+| 无网络/无障碍 | grep `INTERNET`、`AccessibilityService`、`HttpURLConnection`、`/sdcard`、`externalCacheDir` | `app/src/main` 内均无匹配 |
+| 停止原因边界 | `task/StopReason.kt`；grep `perception` 的 import | 仍只有 `UserStop`；`perception` 没有 `com.autodroid.assistant.task` 的 import |
+| 真实 XML 不入库 | `git status --short` | 新增的只有 `.kt` 文件，没有 XML 资源或设备 dump |
+
+### 偏差与记录
+
+- **`dumpsys package` 不再输出 `userId=`。** Android 17 上该行是 `appId=10349`，按 Plan 的 `grep userId=` 取不到 uid；改用 `grep -o 'appId=[0-9]*'`。数值仍是应用 uid，授权写法不变。
+- **`uiautomator dump` 没有重建 inode。** 预创建后 root 写出 5689 字节，属主仍是 `u0_a349`，标签与 `cache` 目录相同，权限 666；应用 `head` 能读、`rm` 能删真实 dump，所以没有追加 `chmod` 或 `restorecon`。最终命令就是 `uiautomator dump <cacheDir>/ui-dump.xml`，手工核对时外面套了 `su --mount-master -c`。
+- **手工核对时 `run-as touch` 抢在命令前完成。** 这台机拒绝新的 su 弹窗，执行前用 `magisk --sqlite` 写 `uid=10349|policy=2`，root 命令才能直接跑。
+- **设备测试用 `ActivityScenario` 启动 `MainActivity`。** `ActivityScenario` 来自 `androidx.test:core`，由已有的 `androidx.test.ext:junit` 传递进来，没有新增依赖。启动后 `waitForIdleSync()` 再等 1500 毫秒，确保首帧布局完成，dump 能取到标题和设置按钮。失败信息只写结果类型、节点数、编号和 resource-id，不打印 text 或 XML。
+- **`DumpParser` 设了无输出的 `ErrorHandler`。** 坏 XML 仍然抛异常并返回 null，只是不让 JDK 默认处理器往 stderr 打印；返回值和 Plan 一致。
+- **启动清理验证用的是 root 属主残留。** `echo leftover` 建出的文件属主是 `root`、标签没有 MLS 类别，应用仍按目录权限删掉了；这比只验证应用自己的预创建文件更强。
+- **`/sdcard/ui.xml` 未删除。** 它是 2026-11-26 评估留下的旧文件，不属于本 PR 的写入，也不在启动清理范围。
+- **`doc/plans/tech-plan/README.txt` 在工作期间被外部改动。** 新增了第（4）条「完成后锁屏或关机」；本 PR 不把它纳入提交，只按它执行锁屏。

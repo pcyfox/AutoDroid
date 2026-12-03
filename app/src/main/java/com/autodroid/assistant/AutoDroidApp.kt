@@ -7,6 +7,7 @@ import com.autodroid.assistant.data.LocalDataEraser
 import com.autodroid.assistant.exec.RootShell
 import com.autodroid.assistant.log.OperationLog
 import com.autodroid.assistant.log.UncaughtExceptionLogger
+import com.autodroid.assistant.perception.DumpFile
 import com.autodroid.assistant.probe.DeviceProbe
 import com.autodroid.assistant.task.StopController
 import java.io.File
@@ -51,6 +52,8 @@ class AutoDroidApp : Application() {
             keystore = AndroidKeystoreAliasEraser(),
             alias = LocalData.KEYSTORE_ALIAS,
         )
+        // 上次进程可能在 dump 中途被杀，finally 没机会执行。只删这一个固定文件。
+        DumpFile.delete(cacheDir)
         // 先接上崩溃日志，再整理旧日志、检查设备。后两件事互不等待。
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler(UncaughtExceptionLogger(operationLog, previous))
