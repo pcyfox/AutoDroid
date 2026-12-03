@@ -328,7 +328,7 @@ class TaskEngine(
         return null
     }
 
-    /** 执行器错误到本档终态的映射。亮度和音量的错误本档不会产生，按看不清处理。 */
+    /** 执行器错误到本档终态的映射。亮度、音量、文字写入的错误本档不会产生，按看不清处理。 */
     private fun failureOf(result: ExecResult<Unit>): ExecFailure? = when (result) {
         is ExecResult.Success -> null
         ExecResult.BuildMismatch -> ExecFailure(TaskState.Stopped, StopReason.BuildMismatch)
@@ -344,9 +344,13 @@ class TaskEngine(
             ExecError.TargetNotClickable,
             ExecError.EmptyBounds,
             ExecError.InvalidArgument,
+            ExecError.TargetNotEditable,
+            ExecError.TextWriteMismatch,
             -> ExecFailure(TaskState.Stopped, StopReason.ScreenUnclear)
 
             ExecError.AppNotVerified -> ExecFailure(TaskState.Stopped, StopReason.AppNotVerified)
+            ExecError.InputChannelUnavailable ->
+                ExecFailure(TaskState.Stopped, StopReason.InputChannelUnavailable)
             ExecError.AutoBrightnessOn,
             ExecError.BrightnessOutOfRange,
             ExecError.BrightnessModeUnavailable,

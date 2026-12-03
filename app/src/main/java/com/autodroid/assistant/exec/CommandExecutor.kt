@@ -61,6 +61,15 @@ enum class ExecError {
 
     /** 单条命令超过 `RootShell` 的 15 秒。 */
     CommandTimeout,
+
+    /** 目标节点在观察里不是 `editable`，不写入。 */
+    TargetNotEditable,
+
+    /** 无障碍通道不可用，或按观察里的 resource-id、bounds、text 找不回唯一节点。 */
+    InputChannelUnavailable,
+
+    /** 动作被接受，但刷新后读回的文本与请求不一致。 */
+    TextWriteMismatch,
 }
 
 /**

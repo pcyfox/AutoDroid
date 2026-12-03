@@ -168,6 +168,26 @@ class LogLineTest {
         assertEquals(2400, parsed.getInt("ms"))
     }
 
+    @Test
+    fun inputChannelUnavailableIsStopLine() {
+        val line = encode(
+            LogEvent.Terminal(task = 3, reason = StopReason.InputChannelUnavailable),
+            "2026-12-03T20:00:00+08:00",
+        )
+
+        assertEquals(
+            """{"t":"2026-12-03T20:00:00+08:00","task":3,"tool":"-","result":"stop:InputChannelUnavailable"}""",
+            line,
+        )
+        assertRoundTrip(
+            line = line,
+            t = "2026-12-03T20:00:00+08:00",
+            task = 3,
+            tool = "-",
+            result = "stop:InputChannelUnavailable",
+        )
+    }
+
     private fun encode(event: LogEvent, time: String): String {
         return LogLine.encode(LogLine.record(event, OffsetDateTime.parse(time)))
     }

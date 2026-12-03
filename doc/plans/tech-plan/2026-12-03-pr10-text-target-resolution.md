@@ -331,3 +331,51 @@ adb -s <pixel-serial> shell am start -W -n com.autodroid.assistant/.ui.MainActiv
 - **密码框由安全闸处理。** PR10 不检查 `password`，也不重复 PR5 的敏感界面判定。如果绕过安全闸直接对密码框调用 `type_text`，读回可能因为掩码而不一致，返回 `TextWriteMismatch`；这不是产品路径。
 - **停止原因在 PR10 加成员，停止行在 PR13 出现。** `exec` 不 import `task`，PR10 的 `TypeTextExecutor` 只返回 `ExecError.InputChannelUnavailable`；PR13 的网关把它映射成 `StopReason.InputChannelUnavailable` 并停止。PR10 的验收覆盖枚举、执行器结果和 JVM 测试；端到端停止日志行在 PR13 出现。PR10 不把最小网关纳入本 PR。
 - **设备测试依赖 PR8 的服务和手动启用。** `connectedDebugAndroidTest` 结束会卸载应用；重装后无障碍服务通常要重新启用，Magisk 授权也可能因 uid 变化要重做。测试前按命令块的顺序先安装、在系统设置启用服务、确认 `enabled_accessibility_services` 含 `com.autodroid.assistant/.exec.TextInputService` 且 `accessibility_enabled=1`、`dumpsys accessibility` 显示 `Bound`，再跑 connected test；否则所有写入用例都会得到 `InputChannelUnavailable`，不能当成产品失败。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。验证前 `enabled_accessibility_services` 原值为 `com.omarea.vtools/com.omarea.vtools.AccessibilitySceneMode`，`accessibility_enabled=1`；验证期间用 adb 临时把 AutoDroid 的 `TextInputService` 与 Scene 并列加入，结束时写回这两个原值，`dumpsys accessibility` 的 Bound services 只剩 Scene。验证过程使用过 uid 10373、10375、10377，均按当时 uid 在 Magisk `policies` 写入 `policy=2`；最终设备保留 10377。改动随后提交。
+
+### 实现
+
+- `exec`：`TextInputSession` 只有连接判断和根节点；`TextInputNode` 的 `text` 是 getter，每次读 `AccessibilityNodeInfo.getText()`，`children` 在读取时展开、`getChild` 返回 null 时跳过；`AccessibilityTextInputSession` 把 PR8 的 `AccessibilityTextInput` 包成节点树，节点不缓存、不回收。
+- `exec`：`TextTarget` 按 resource-id、bounds、text 精确匹配，观察的 resource-id 为空串时视同缺失，null 和空串是同一个空文本，候选必须 `editable`，结果分 `Found` / `NotFound` / `Ambiguous`，不按焦点或顺序挑。
+- `exec`：`TypeTextExecutor` 在调用线程比较代次、取节点、查 `editable` 和 `bounds.isEmpty`，再把连接检查、前序遍历、映射、`setText`、`refresh`、读回放进 `withContext(mainDispatcher)`；只把 `RemoteException`、`IllegalStateException`、`SecurityException` 映射成 `InputChannelUnavailable`，取消原样抛出。
+- 枚举：`ExecError` 追加 `TargetNotEditable`、`InputChannelUnavailable`、`TextWriteMismatch`；`StopReason` 在末尾追加 `InputChannelUnavailable(false)`，已有成员顺序不变。
+- `task`：`TaskEngine.failureOf` 的穷尽 `when` 补三个分支，见「偏差与记录」第 1 条。
+- 测试：JVM 新增 `TextTargetTest` 10 条、`TypeTextExecutorTest` 15 条，`LogLineTest` 加 1 条 `stop:InputChannelUnavailable` 断言；设备测试新增 `TypeTextDeviceTest` 6 条。没有新增权限、组件、依赖，清单和 PR8 的服务配置未改。
+
+### 验证结果
+
+| 检查 | 操作 | 结果 |
+| --- | --- | --- |
+| 构建与 JVM 测试 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；316 条全部通过，0 失败；只出现已有的 D8 API 37 警告 |
+| 新增 JVM 测试 | 同上 | `TextTargetTest` 10、`TypeTextExecutorTest` 15、`LogLineTest` 9（原 8 条加 1 条） |
+| 运行时依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 kotlin-stdlib 2.2.10、libsu 6.0.0、coroutines-android 1.8.0；没有新依赖 |
+| 清单 | `aapt2 dump permissions`、`apkanalyzer manifest print` | 权限输出只有包名；Activity 仍是 5 个，service 仍是 PR8 的 `TextInputService`；没有 `<queries>`、receiver、provider、前台服务；`allowBackup=false` |
+| 服务配置 | `aapt2 dump xmltree --file res/xml/accessibility_service_config.xml` | `eventTypes=0x20`、`flags=0x10`、`canRetrieveWindowContent=true`；没有手势、按键过滤、交互窗口标志，与 PR8 一致 |
+| 代码边界 | 读 `TextInputSession.kt`、`TextTarget.kt`、`TypeTextExecutor.kt` | 没有 `ACTION_CLICK`、`ACTION_FOCUS`、`ACTION_PASTE`、`performGlobalAction`、`getWindows`、`ShellRunner`、`input text`、`dump`、`screencap`；不生成 `Observation`；`exec` 没有 import `task` |
+| 设备测试（服务已启用） | 安装 debug APK → 把 `TextInputService` 与 Scene 并列写入 `enabled_accessibility_services` → `settings get secure` 与 `dumpsys accessibility` 确认已 Bound → `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.autodroid.assistant.safety.SafetyGateDeviceTest` | `Finished 34 tests`，0 失败，1 跳过（服务未连接的手工 harness）；`TypeTextDeviceTest` 其余 5 条通过 |
+| 标准 `EditText` + 非焦点 + 中文 | 启动 PR8 的确认页，输入框 `clearFocus()` 后按它的 resource-id、屏幕 bounds、空 text 构造观察 | `Success`；输入框文本是固定串「中文输入确认」；`hasFocus()` 仍为 false |
+| 空串清空 | 输入框先放固定串，观察 text 同步为该串，再写空串 | `Success`；输入框文本为空 |
+| 本来就空 | 输入框为空、观察 text 为 null，再写空串 | `Success`；文本仍为空 |
+| 系统设置搜索框 | 打开设置首页，点开首页搜索入口，按活动包名和 `editable` 取节点，dump 一份观察后写入 | 写入 `Success`；新 dump 读回固定串。清空见「偏差与记录」第 5 条 |
+| 过期编号 | 当前观察是 2，调用方传 1 | `NodeIdExpired`；输入框文本不变 |
+| 服务未连接（手工 harness） | 把 `enabled_accessibility_services` 写回只有 Scene，`dumpsys accessibility` 不再有 AutoDroid，再 `am instrument -w -e class com.autodroid.assistant.exec.TypeTextDeviceTest#serviceDownIsInputChannelUnavailable ...` | `OK (1 test)`；执行器返回 `InputChannelUnavailable`。服务连接时同一用例按 Assume 跳过 |
+| bounds 跨来源一致 | 标准 `EditText` 的 view 四边与无障碍 `getBoundsInScreen`；设置搜索框的 dump bounds 与无障碍 bounds | 两处四边完全相等，没有出现 1–2 像素差；没有放宽匹配 |
+| 聚焦 + 输入法 | 设置搜索框聚焦、`dumpsys input_method` 为 `mInputShown=true` 时写入 | `rootInActiveWindow()` 仍是 Settings 搜索窗口，写入、读回和 dump 都成功；没有把输入法窗口当成活动窗口 |
+| 回归 | 主界面、确认页、任务页、设置页、日志页 | root 可用、SELinux Enforcing；无障碍确认未确认；任务页空闲；日志页为空；都能打开，没有新权限或崩溃 |
+| 恢复设置 | 写回验证前记录的两个原值 | 列表回到只有 Scene，`accessibility_enabled=1`，AutoDroid 服务不再绑定；随后锁屏 |
+
+### 偏差与记录
+
+- **`TaskEngine` 必须补分支，Plan 没有写。** `ExecError` 新增成员后，PR7 的 `TaskEngine.failureOf` 穷尽 `when` 编译不过。补了三个分支：`InputChannelUnavailable` 映射成同名 `StopReason.InputChannelUnavailable`；`TargetNotEditable` 和 `TextWriteMismatch` 本档不会产生，按现有「本档不会产生的错误按看不清处理」的写法映射成 `ScreenUnclear`。`exec` 仍然不 import `task`。
+- **设备测试的服务启用顺序。** `connectedDebugAndroidTest` 会安装、跑完再卸载应用，卸载后无障碍设置也没了。本次按固定顺序执行：安装 → 把服务与 Scene 并列写入 → 确认已 Bound → 跑 connected → 重装并按新 uid 重新授权。`am instrument` 启动会 force-stop 目标进程，系统把已启用服务记为 crashed 并拒绝重绑，所以每条写入用例在开始时用 root 重写一次 `enabled_accessibility_services` 触发重绑、结束时写回原值；产品代码不调用 shell 或 settings。
+- **服务未连接不参与 connected 的通过条件。** 该用例带 `Assume`，服务连接时跳过；手工 harness 是先把服务停用，再单独用 `am instrument -e class ...#serviceDownIsInputChannelUnavailable` 跑，结果 `OK (1 test)`，随后重新启用服务。
+- **系统设置的搜索框不在设置首页，也不属于 `com.android.settings`。** 设置首页只有一个可点击的空搜索条，没有任何 `editable` 节点；点开后才是 `com.google.android.settings.intelligence` 的搜索页，可编辑输入框属于该包。设备测试改为按首页第一个可点击节点进入搜索页，再按当前活动包名和 `editable` 取输入框，没有写死控件文字或 resource-id。
+- **搜索框空文本时 `getText()` 返回 hint。** 该输入框为空时无障碍 `getText()` 和 `getHintText()` 都是同一段提示文字，dump 的 `text` 也是它。所以写入非空文本可以匹配并成功；写空串后读回仍是提示文字，不等于空串，执行器按 `TextWriteMismatch` 上报（界面确实回到提示状态）。标准 `EditText` 没有 hint，空串清空用例通过。产品语义没有放宽，这一条记成已知边界。
+- **写入后控件重排。** 设置搜索框有内容时 bounds 变窄（出现清除按钮），所以清空步骤用新的 dump 和新的编号，不沿用旧观察。
+- **设备测试要等窗口就位。** `ActivityScenario.launch` 返回后，无障碍服务可能还把上一个 Activity 的窗口当活动窗口（包名相同、bounds 已变）。夹具用与执行器同一套映射函数轮询到目标唯一出现再调用；执行器本身不重试。
+- **第一轮 connected 有两条写入用例失败。** 失败原因是同一进程里连续跑多条用例时窗口/服务状态未就位（单独跑每条都通过），不是执行器逻辑；夹具有了上面的等待后，整套连跑两次都通过，之后又跑了一次完整 connected。
+- **未跑 `SafetyGateDeviceTest`。** 它是锁屏用例，沿用 PR6 / PR7 / PR8 的两轮做法，本轮只跑解锁用例；该用例与 PR10 无关。
+- **设置搜索历史。** 测试向真实搜索框写入固定合成串并清空，设置可能保留搜索历史；串是固定合成串，没有把界面文字带进仓库。

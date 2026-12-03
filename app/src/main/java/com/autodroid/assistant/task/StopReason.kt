@@ -64,4 +64,7 @@ enum class StopReason(val isFailure: Boolean) {
 
     /** 过程最后一次读取失败。日志里带底层原因，例如 :DumpFailed。 */
     TrailingObservationFailed(true),
+
+    /** 需要写入文字，但无障碍不可用，或按当前观察找不到唯一可编辑节点。 */
+    InputChannelUnavailable(false),
 }
