@@ -330,3 +330,41 @@ JVM 测试任一失败、判定顺序和上表不一致、空壳或通知栏被�
 - **`android:id/title` 和 `android:id/text` 是通用 id。** 去文字函数只在有锁屏标记的观察上删节点，普通界面的同名 id 不动；测试里有这条反例。通知正文如果换到别的 id，函数删不到，但锁屏观察不上传、不写日志，看到新 id 后再补。
 - **无界面、无日志。** PR5 的判定只在测试里可见，PR7 才把它接到任务页和终态。安全闸不依赖 `LogSink`，唯一输出是 `SafetyVerdict`，日志行由 PR7 写，只有枚举名。少一个可以泄漏文字的入口，也让 PR5 可以单独审查。
 - **设备锁屏测试的运行条件未验证。** 锁屏状态下 instrumentation 是否启动、人工锁屏后测试进程还能不能跑，都要在设备上试一次；失败时按「设备检查」里的兜底执行，并把实际命令记进执行记录，不把未验证的命令写成固定写法。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。使用 debug APK；锁屏、中间重装和最终回归用过的应用 uid 有 10351、10353、10355、10357，每个都按当时的 uid 在 Magisk `policies` 写入 `policy=2`。改动在工作区，随后提交。
+
+### 实现
+
+- `safety`：`SafetyVerdict`（`Allow` / `Deny(reason)`）、`SafetyGate`（按空壳、锁屏、通知栏、包名、密码、支付、`NodeLimit`、`Allow` 的顺序先判先返回，`NODE_LIMIT = 200`）、`PaymentWords`（架构的十个词、忽略大小写、子串匹配）、`LockscreenRedaction`（锁屏观察删 `android:id/title` 和 `android:id/text`，非锁屏原样返回，编号和 `observationId` 不变）。锁屏标记常量由安全闸和去文字共用。
+- `task/StopReason.kt`：新增 `HollowDump`、`SensitiveLockscreen`、`ScreenUnclear`、`SensitivePassword`、`SensitivePayment`、`NodeLimit`，`isFailure` 全为 false，`UserStop` 仍在第一。
+- 测试：`SafetyGateTest` 28 条、`LockscreenRedactionTest` 2 条；设备测试 `SafetyGateDeviceTest` 1 条。JVM 用例使用合成节点，未使用设备上的界面文字。
+- 未改 `app/build.gradle.kts`、`AndroidManifest.xml`、`AutoDroidApp.kt`、`MainActivity.kt` 和 `res/`；`safety` 只 import `perception` 和 `task.StopReason`，不依赖 `ObservationStore`、`log`、`exec` 或 Android 类。
+
+### 验证结果
+
+| 检查 | 实际命令 | 实际结果 |
+| --- | --- | --- |
+| 构建 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；只有已有的 D8 API 37 警告 |
+| JVM 测试 | 同上，读 `app/build/test-results/testDebugUnitTest/*.xml` | 105 条全部通过，0 失败、0 跳过：原有 75 条，新增 `SafetyGateTest` 28、`LockscreenRedactionTest` 2 |
+| 运行时依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 kotlin-stdlib 2.2.10、libsu 6.0.0、coroutines-android 1.8.0 及传递依赖；没有新增运行时库 |
+| 清单 | `aapt2 dump permissions`、`aapt2 dump badging`、`aapt2 dump xmltree --file AndroidManifest.xml` | 无权限；三个 Activity（`MainActivity` 导出，其余两个不导出）；无 service / receiver / provider；min/target 37；`allowBackup=false` |
+| `ScreenNode` 字段 | 读 `ScreenModel.kt` 与 `DumpParserTest` | `password`、`packageName`、`contentDescription`、`resourceId` 都在，解析器测试覆盖 |
+| 设备测试（解锁回归） | `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.autodroid.assistant.safety.SafetyGateDeviceTest` | `Starting 5 tests`，5/5 完成，0 失败；含 PR2 root、PR3 Keystore、PR4 dump 的设备测试 |
+| 设备测试（锁屏） | `input keyevent 26` 两次后 `isKeyguardShowing=true`、`mDreamingLockscreen=true`；安装 APK、按 uid 授权；`./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.autodroid.assistant.safety.SafetyGateDeviceTest` | instrumentation 在锁屏下正常启动；`Starting 1 tests`，1/1 通过，耗时 2.584 秒；`read()` 成功，`assess` 返回 `Deny(SensitiveLockscreen)`，至少一个节点命中锁屏标记 |
+| 锁屏观察计数 | root `uiautomator dump` 到应用缓存，`grep -o` / `wc -l` 只取计数；跑完删除 XML | 76 个节点；`element:lockscreen` 1 个；`android:id/title` 1 个；`android:id/text` 1 个；设备测试中断言去文字后这两类为 0、节点数减少 2；设备测试内的观察编号为 1（新进程首次成功读取） |
+| 通知栏 | 打开应用、`cmd statusbar expand-notifications`、root dump；只执行 `grep -o 'resource-id="[^"]*"'`，未 `cat` XML、未执行 `run-as head`；确认后立即删除 | `notification_stack_scroller` 1 个、`expandableNotificationRow` 8 个；由这两个标记得到 `ScreenUnclear` 的判定由 JVM 测试覆盖 |
+| 重装与回归 | `install -r`；`dumpsys package` 读 uid；`magisk --sqlite` 授权；`am start -W`；逐页 dump 只取 resource-id 和计数 | 最终 uid 10357；主界面有 `status_root_value`、`status_selinux_value`、`open_settings`，两个状态值各命中 1 次；设置页有 `view_log`、`clear_log`、`stop_task`、`delete_data`；日志页为 `LogActivity` 且有 `log_empty`；无崩溃 |
+| 缓存残留 | `run-as com.autodroid.assistant ls -R cache`；root `ls /sdcard/ui-dump.xml` | 缓存为空；`/sdcard/ui-dump.xml` 不存在；所有手工 dump 已删除 |
+| 无网络 / 无障碍 / 共享存储 | grep `INTERNET`、`AccessibilityService`、`HttpURLConnection`、`/sdcard`、`externalCacheDir` | `safety` 生产代码无匹配；只有 `SYSTEM_UI_PACKAGE` 字符串 |
+
+### 偏差与记录
+
+- **一条 `connectedDebugAndroidTest` 无法同时覆盖 PR4 和 PR5 的锁屏场景。** PR4 的 `ScreenDumperDeviceTest` 启动 `MainActivity` 并断言主界面节点；锁屏下 dump 是锁屏树，这条必然失败。实际拆成两条：锁屏时用 `-Pandroid.testInstrumentationRunnerArguments.class=com.autodroid.assistant.safety.SafetyGateDeviceTest` 只跑安全闸设备测试，解锁时用 `notClass` 排除它跑其余 5 条。两条合计覆盖全部 6 条设备测试，均为 0 失败。后续单独跑裸命令时，设备必须先处于测试对应的锁屏或解锁状态。
+- **锁屏第一次 dump 没有通知节点。** 初始锁屏只有 55 个节点，`android:id/title` 和 `android:id/text` 都是 0，去文字虽然通过但没有实际删除。用 `cmd notification post` 生成一条合成通知（文字不记录、不打印）后，锁屏变为 76 个节点，title 和 text 各 1 个，再跑一次设备测试，去文字才有非零输入；测试仍是 1/1 通过。合成通知随后在通知栏滑动删除，`cmd notification list` 中不再有 `com.android.shell` 条目。
+- **`dumpsys package` 仍不输出 `userId=`。** Android 17 上取 uid 用 `grep -o 'appId=[0-9]*'`，与 PR4 执行记录一致。
+- **Magisk 授权命令的引号层数与 Plan 示例不同。** 本机 zsh + `adb shell` 下 Plan 的单行写法会报 shell 语法错误；实际用整条远端命令单引号包裹、`su -c` 内层双引号转义，`magisk --sqlite` 写入后回读一致。
+- **手动锁屏 dump 与设备测试的节点计数分开记录。** 76 个节点和 74 个保留节点来自手工 dump 与设备测试断言；设备测试的观察编号按 `ScreenDumper` 计数器从 1 起，是新进程的首次成功读取。
+- **`withoutNotificationText` 保留原 `parentId`。** Plan 的可选改进建议清掉指向被删节点的父编号或写清用途；本 PR 选择在 KDoc 写明“删过的观察只用于存储 / 防御，不再用于点击”，未改字段。锁屏 `Deny` 之后不会执行 `tap_node`，当前无影响。
+- **通知栏合成通知的生成方式不影响判定。** 通知栏检查只取 resource-id，未读通知正文；`ScreenUnclear` 分支由 JVM 合成节点覆盖，设备只确认两个标记在完整下拉时出现。
