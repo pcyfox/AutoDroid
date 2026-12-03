@@ -41,6 +41,19 @@ object RootShell : ShellRunner {
     }
 
     /**
+     * 关掉当前缓存的 shell。没有建过 shell 时什么都不做。
+     * 这一调用由停止路径放在专用线程上，不排在 root 调度器后面；下次 exec 会重建 shell。
+     */
+    override fun close() {
+        try {
+            // 不用 getShell()：它会现建一个 shell，未授权时可能等几十秒。
+            Shell.getCachedShell()?.close()
+        } catch (e: Exception) {
+            // 关不掉时下一条命令会自己失败或重建；停止标志已经生效，这里不改变结果。
+        }
+    }
+
+    /**
      * 串行执行一条命令，最多等 [timeoutSec] 秒。
      * 没执行成时退出码为 -1，输出为空。超时和 shell 中途退出用两个标志区分。
      */

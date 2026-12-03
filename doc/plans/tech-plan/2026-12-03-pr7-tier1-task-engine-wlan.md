@@ -485,3 +485,55 @@ adb -s <pixel-serial> shell am force-stop com.autodroid.assistant
 - **过期编号的第一次 / 第二次按本 PR 的语义收敛。** 架构 PR7 的验收句原本写「过期编号的第一次和第二次」，但第一档没有模型可以接收错误文本，本地过程只能第一次即停。本 Plan 按本 PR 的语义实现；架构该句已同步成「本地过程第一次即停；第一次 / 第二次规则属于 PR13」，不在代码里造一个假的第一次回传。
 - **设备测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；按当时 uid 在 Magisk 超级用户页重新授权，再做界面和回归检查。
 - **测试用例不使用真实界面文字。** JVM 测试的合成 XML 用的是本 Plan 列出的候选文字，设备上的真实 dump 只在本机 `grep` 结构字段，不拷进仓库、不贴进执行记录。
+
+## 执行记录
+
+执行日期：2026-12-03。执行环境：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`，root 域 `u:r:magisk:s0`；JDK 17、Gradle wrapper 9.3.1、AGP 9.1.1。应用 uid 10369，Magisk `policies` 中 `policy=2`、`logging=1`、`notification=1`。设备验证结束后执行了「删除本机数据」，`files/logs` 与 `files/skills` 已清空；应用和 test APK 仍安装在设备上。
+
+### 实现
+
+- `task`：`TaskState` 十个值、`TaskTerminal`、`TaskRequest`、`TaskProgress`、`TaskBudget`（观察 27 / 动作 24）、`TaskEngine`。引擎由 `Application` 持有，单线程 `task` 调度器上跑，用 `StateFlow` 暴露 `state`、`lastTerminal`、`progress`；`AtomicBoolean` 占住单任务，`terminalWritten` 加 `stateLock` 保证终态只写一次；`stop()` 先写停止原因和标志，再在调用线程发布 `Stopping`，关 shell 和终态写入分别投到 `stop`、`task` 调度器。`StopController` 去掉日志依赖，只留 `reason`、`request`、`clear`。`StopReason` 新增 `NoRoot`、`SelinuxNotEnforcing`、`ApiKeyMissing`、`DumpFailed`、`NoScreenChange`、`ObservationLimit`、`ActionLimit`、`TrailingObservationFailed`。
+- `skill`：`VerifiedPhrases` 读写 `files/skills/verified_phrases.json`，对象格式、无槽逐字匹配、忽略 `{n}` 和未知过程；写回用同目录临时文件加 `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`，坏文件不删除、不覆盖。`LocalProcedure` / `ProcedureStep` 定义过程接口；`OpenWlan` 实现起始预检、三级导航、开关读取、开关行点击和收尾读取，步号 3 / 4 声明为收尾观察。
+- `perception`：`Observation.structureFingerprint()` 用包名、resource-id、bounds、clickable、checked、selected、enabled 拼指纹，忽略 `text` 和 `contentDescription`。
+- `log`：`LogEvent.Terminal` 的 `reason` 改为可空并新增 `cause`；`LogEvent.Tool` 记观察和动作；`LogLine` 输出 `ok`、`stop:`、`fail:` 和 `:cause`；`UncaughtExceptionLogger` 增加任务序号参数。
+- `probe`：`DeviceProbe.check()` 在 `getenforce` 取消或超时时不更新状态、返回上一次状态；只有正常结束且输出不是 `Enforcing` 才发布 `SelinuxNotEnforcing`。
+- `ui`：`MainActivity` 增加「任务」入口；新增 `TaskActivity`（`exported=false`）显示状态、原因、计数、运行按钮、说法列表和停止按钮；`SettingsActivity` 停止改走 `TaskEngine.stop(UserStop)`，状态跟 `state` 和 `lastTerminal`，新增只读说法行，任务运行中禁用删除并显示原因，终态后允许删除。
+- `AutoDroidApp`：按 PR3 顺序建日志、停止标志、删除器，再建命令执行器、dump、观察存储、说法文件，建两个守护单线程调度器 `task` 和 `stop`，最后建 `TaskEngine`。未新增权限、依赖、`<queries>`、service、receiver、provider、前台服务、无障碍或模型。
+- 测试：JVM 新增 `TaskEngineTest`、`TaskEngineStopTest`、`TaskBudgetTest`、`VerifiedPhrasesTest`、`OpenWlanTest`、`StructureFingerprintTest`，扩展 `StopControllerTest`、`DeviceProbeTest`、`LogLineTest`、`UncaughtExceptionLoggerTest`，新增假 shell `FakeTaskShell.kt` 和夹具 `EngineFixture.kt`；设备测试新增 `TaskEngineDeviceTest`。
+
+### 验证结果
+
+| 检查 | 结果 |
+| --- | --- |
+| 构建 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` 为 `BUILD SUCCESSFUL`；只出现已有的 D8 API 37 警告 |
+| JVM 测试 | 259 条全部通过，0 失败、0 错误、0 跳过。新增组：`TaskEngineTest` 21、`TaskEngineStopTest` 8、`TaskBudgetTest` 4、`VerifiedPhrasesTest` 14、`OpenWlanTest` 10、`StructureFingerprintTest` 8、`LogLineTest` 8、`UncaughtExceptionLoggerTest` 3、`DeviceProbeTest` 7、`StopControllerTest` 3 |
+| 运行时依赖 | `debugRuntimeClasspath` 直接依赖仍是 kotlin-stdlib 2.2.10、libsu core 6.0.0、coroutines-android 1.8.0 |
+| 清单 | APK 有四个 Activity：`MainActivity` 导出，`SettingsActivity`、`TaskActivity`、`LogActivity` 不导出；没有权限、service、receiver、provider；`allowBackup=false` |
+| 选择器 | 真机逐页确认设置首页的「网络和互联网」、网络页的「互联网」都有可点击祖先；Internet 页有逐字「WLAN」标题和 `com.android.settings:id/switchWidget`，开关节点 `checked` 可读，所在整行可点 |
+| 真实过程（WLAN 已开） | 从任务页跑完，终态 `Completed`；4 次观察、3 次动作；第一次注入前有已通过安全闸的观察，终态前有收尾观察；`files/skills/verified_phrases.json` 只有一条「打开 WLAN」；日志一行 `ok` 终态 |
+| 说法复用 | 任务页出现「打开 WLAN」，按说法再跑一次同样 `Completed`（4 次观察 / 3 次动作），文件仍只有一条 |
+| 开关未开 | 先 `svc wifi disable` 使 `wifi_on=0`，再跑过程：5 次观察、4 次动作，最后点开关行后收尾读取，终态 `Completed`；`wifi_on=1`，开关恢复到运行前的开启状态 |
+| 停止（任务页） | 任务开始约 1.5 秒后按停止，247 毫秒内进入 `Stopped`；阻塞中的首次 dump 被打断，任务没有写出观察或动作行；日志只有一行 `stop:UserStop` |
+| 停止（设置页） | 运行中在设置页停止，210 毫秒内进入 `Stopped`；日志只有一行 `stop:UserStop`，之后没有新行 |
+| 旋转 | 启动后切到 `ROTATION_90`，`TaskActivity` 真的重建；任务不中断并 `Completed`（4 次观察 / 3 次动作），终态行一行；结束后恢复 `accelerometer_rotation=1`、`user_rotation=0` |
+| 退到后台 | 启动后按 Home 让任务页退到后台，等终态后回到任务页：`Completed`、4 次观察 / 3 次动作，应用 PID 不变，日志一行终态 |
+| 失败停止 | 网络页点击后切到桌面，下一次读取找不到「互联网」，终态 `Stopped` + `ScreenUnclear`；3 次观察、2 次动作，没有点击新界面，日志一行终态 |
+| 进程回收 | 任务运行中（已写观察和打开设置两行）`am force-stop`，日志没有终态行；重新打开后任务页是「空闲」、计数 0 / 0，任务序号从 1 重新开始 |
+| 设置页界面 | 运行中截屏核对：停止按钮可用、删除按钮禁用并显示「任务运行中，先停止再删除。」；`Completed` 后删除按钮可用、停止按钮禁用；按删除并确认后状态为「本机数据已删除。」，`files/logs`、`files/skills` 不存在，重新进入设置页说法列表为空 |
+| 日志字段 | 拉下 81 行逐行 `json.loads`：键只在 `t`、`task`、`tool`、`arg`、`result`、`ms` 内；`tool` 只有 `get_screen`、`open_settings`、`tap_node`、`-`；`arg` 只有 `node:16`、`node:21`、`node:23`；13 行终态，没有控件文字、XML 或命令字符串 |
+| 回归 | 主界面 root「可用」、SELinux「Enforcing」，有「任务」「设置」；设置页显示已验证说法、空闲时停止禁用、删除可用；日志页按原始 JSONL 显示，最新在前 |
+| 设备测试 | 只安装 test APK 后运行 `am instrument -w -e class com.autodroid.assistant.task.TaskEngineDeviceTest com.autodroid.assistant.test/androidx.test.runner.AndroidJUnitRunner`，1 条通过，`Time: 13.794`，`OK (1 test)` |
+
+### 偏差与记录
+
+- **`ShellRunner.close()` 是本次补上的。** Plan 写「由 PR2 提供」，实际 PR2 的接口没有 `close()`。在 `ShellRunner` 增加 `close()`，`RootShell` 用 `Shell.getCachedShell()?.close()` 实现，三个测试假 shell 补空实现。
+- **`LogEvent.Tool` 是本次新增的。** PR6 只有执行器相关事件；观察和动作行需要工具名和毫秒，新增 `Tool(task, tool, arg, ms)`，字段仍走 PR3 的六个。
+- **开关节点按 resource-id 选，没有 class 过滤。** 观察模型的 `ScreenNode` 没有 class 字段，`OpenWlan` 只按 `com.android.settings:id/switchWidget` 找开关，点击时找最近可点击祖先，找不到再退回「启用 WLAN」文字行。选择器核对时在设备上确认了该节点实际是 `android.widget.Switch`。
+- **`Stopping` 由调用线程发布。** Plan 的顺序写的是关 shell 后由 `task` 调度器写 `Stopping` 和终态；实现改成先在 `stateLock` 下发布 `Stopping`，再把 `shell.close()` 投到 `stop` 调度器。否则关闭 shell 抢先唤醒任务循环时，可能出现 `Stopped` 先于 `Stopping`。停止作业带任务序号，旧序号到达时直接丢弃。
+- **两个入口都读一次说法文件。** `resolveProcedure` 对 `start` 和 `startProcedure` 都先加载说法，过程入口只跳过匹配，不绕过文件读取；这是评审要求的「两个入口不能有一个绕过说法加载或预算」。
+- **`TaskEngine.runnablePhrases()` 是新增的只读入口。** 任务页和设置页都用它过滤掉带槽或未注册过程的说法，避免界面各自解析文件。
+- **坏说法文件只读不写。** `VerifiedPhrases.save` 在现有文件无法解析时返回失败，不覆盖；任务页显示为空，删除仍走「删除本机数据」。
+- **设备测试没有走 `connectedDebugAndroidTest`。** 为保留已授权的 uid 和已验证数据，只 `install -r` 了 `app-debug-androidTest.apk`，用 `am instrument` 运行 `TaskEngineDeviceTest`；因此应用没有被卸载，也没有重新做 Magisk 授权。
+- **运行中手动 `uiautomator dump` 会和应用自己的 dump 冲突。** 设备核对设置页运行态时，手动 dump 与引擎的 dump 并发，出现一次 `uiAutomator` 进程被杀，并让一个任务以 `fail:DumpFailed` 结束；改用截屏核对运行中按钮状态后重跑正常。`DumpFailed` 的终态行只有一行，没有第二条失败行。
+- **测试辅助文件多了两个。** 除 Plan 列出的 `FakeTaskShell.kt` 外，新增 `EngineFixture.kt` 收引擎构造和场景，`FakeTaskShell.kt` 里带 `TaskScenes`；不进入主代码。
+- **`TaskEngineDeviceTest` 用真实引擎。** 测试从桌面起步跑一次 `OpenWlan`，断言终态、`TaskState`、说法文件和本次新增日志恰好一行终态；没有使用合成 dump。

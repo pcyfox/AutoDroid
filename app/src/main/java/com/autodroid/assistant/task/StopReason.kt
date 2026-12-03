@@ -40,4 +40,28 @@ enum class StopReason(val isFailure: Boolean) {
 
     /** 命令退出码非 0，或按目录规则不允许空 stdout 却为空。 */
     CommandFailed(true),
+
+    /** 建成 shell 之后该实例的 isRoot() 为假。 */
+    NoRoot(true),
+
+    /** getenforce 正常结束但不是 Enforcing。停止引起的取消不算。 */
+    SelinuxNotEnforcing(true),
+
+    /** 没有命中本地说法，而本档还没有云端入口可用。句子不离开手机。 */
+    ApiKeyMissing(false),
+
+    /** dump 失败；收尾读失败时作为 TrailingObservationFailed 的底层原因。 */
+    DumpFailed(true),
+
+    /** 动作后的结构指纹与动作前相同。 */
+    NoScreenChange(false),
+
+    /** 观察次数用尽。本档只可能由缩小上限的测试夹具产生。 */
+    ObservationLimit(false),
+
+    /** 动作次数用尽，动作没有提交。 */
+    ActionLimit(false),
+
+    /** 过程最后一次读取失败。日志里带底层原因，例如 :DumpFailed。 */
+    TrailingObservationFailed(true),
 }

@@ -13,11 +13,11 @@ internal data class LogRecord(
     val task: Int,
     /** 工具名。停止和崩溃行用 -。 */
     val tool: String,
-    /** 工具参数。当前两类事件都不写。 */
+    /** 工具参数。观察和终态不写，点击只写 node:<编号>。 */
     val arg: String?,
-    /** ok、stop:原因、fail:原因，或 fail:Uncaught:类名。 */
+    /** ok、stop:原因、fail:原因、fail:原因:底层原因，或 fail:Uncaught:类名。 */
     val result: String,
-    /** 耗时毫秒。当前两类事件都不写。 */
+    /** 耗时毫秒。只有成功的观察和动作写。 */
     val ms: Long?,
 )
 
@@ -29,12 +29,21 @@ internal object LogLine {
     fun record(event: LogEvent, time: OffsetDateTime): LogRecord {
         val text = time.format(timeFormatter)
         return when (event) {
+            is LogEvent.Tool -> LogRecord(
+                t = text,
+                task = event.task,
+                tool = event.tool,
+                arg = event.arg,
+                result = "ok",
+                ms = event.ms,
+            )
+
             is LogEvent.Terminal -> LogRecord(
                 t = text,
                 task = event.task,
                 tool = "-",
                 arg = null,
-                result = terminalResult(event.reason),
+                result = terminalResult(event.reason, event.cause),
                 ms = null,
             )
 
@@ -75,9 +84,11 @@ internal object LogLine {
         return "${JSONObject.quote(name)}:$value"
     }
 
-    /** 失败原因写 fail:名字，其余写 stop:名字。 */
-    private fun terminalResult(reason: StopReason): String {
+    /** 完成为 ok；失败原因写 fail:名字，其余写 stop:名字。底层原因接在末尾。 */
+    private fun terminalResult(reason: StopReason?, cause: StopReason?): String {
+        if (reason == null) return "ok"
         val prefix = if (reason.isFailure) "fail" else "stop"
-        return "$prefix:${reason.name}"
+        val base = "$prefix:${reason.name}"
+        return if (cause == null) base else "$base:${cause.name}"
     }
 }

@@ -559,5 +559,8 @@ class CommandExecutorTest {
             commands += command
             return respond(command)
         }
+
+        override fun close() {
+        }
     }
 }

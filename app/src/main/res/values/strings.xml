@@ -17,7 +17,9 @@
     <string name="selinux_not_enforcing_message">助手不可用。SELinux 不是 Enforcing。助手不会更改它。</string>
 
     <string name="open_settings">设置</string>
+    <string name="open_task">任务</string>
     <string name="title_settings">设置</string>
+    <string name="title_task">任务</string>
     <string name="title_log">本机日志</string>
     <string name="section_local_log">本机日志</string>
     <string name="section_task">任务</string>
@@ -37,4 +39,31 @@
     <string name="confirm_clear_log">将删除全部本机日志，且不能撤销。</string>
     <string name="confirm_delete_data">将删除 API 密钥、本机日志和已验证说法，且不能撤销。不会卸载应用，也不会撤销 Magisk 授权。</string>
     <string name="log_empty">还没有日志。</string>
+
+    <string name="task_state_label">状态</string>
+    <string name="task_reason_label">原因</string>
+    <string name="task_progress_label">计数</string>
+    <string name="task_state_idle">空闲</string>
+    <string name="task_state_checking_device">检查设备</string>
+    <string name="task_state_executing_local_skill">执行本地技能</string>
+    <string name="task_state_observing">观察</string>
+    <string name="task_state_requesting_model">请求模型</string>
+    <string name="task_state_executing_tool">执行工具</string>
+    <string name="task_state_stopping">停止中</string>
+    <string name="task_state_stopped">已停止</string>
+    <string name="task_state_completed">已完成</string>
+    <string name="task_state_failed">失败</string>
+    <string name="task_state_value">状态：%1$s</string>
+    <string name="task_reason_value">原因：%1$s</string>
+    <string name="task_progress_value">观察 %1$d 次，动作 %2$d 次，最近一次 dump %3$d 毫秒</string>
+    <string name="task_progress_value_no_dump">观察 %1$d 次，动作 %2$d 次，还没有成功的 dump</string>
+    <string name="task_running_hint">已有任务在执行。</string>
+    <string name="task_phrases_label">已验证说法</string>
+    <string name="task_phrases_empty">还没有已验证说法。</string>
+    <string name="action_run_wlan">运行 WLAN 过程</string>
+    <string name="task_stop_running">任务运行中。</string>
+    <string name="task_stop_last_terminal">上一次任务：%1$s%2$s</string>
+    <string name="task_stop_reason_suffix">（%1$s）</string>
+    <string name="task_delete_running_hint">任务运行中，先停止再删除。</string>
+    <string name="settings_phrases_empty">还没有已验证说法。</string>
 </resources>

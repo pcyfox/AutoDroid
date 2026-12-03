@@ -19,6 +19,9 @@
             android:name=".ui.SettingsActivity"
             android:exported="false" />
         <activity
+            android:name=".ui.TaskActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.LogActivity"
             android:exported="false" />
     </application>

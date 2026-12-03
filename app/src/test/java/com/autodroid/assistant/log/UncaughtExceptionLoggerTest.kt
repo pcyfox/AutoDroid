@@ -13,7 +13,7 @@ class UncaughtExceptionLoggerTest {
         val screenText = "请输入密码-不要写入日志"
         val log = RecordingLog()
         var called = false
-        val logger = UncaughtExceptionLogger(log) { _, _ -> called = true }
+        val logger = UncaughtExceptionLogger(log, Thread.UncaughtExceptionHandler { _, _ -> called = true })
 
         logger.uncaughtException(Thread.currentThread(), IllegalStateException(screenText))
 
@@ -29,11 +29,22 @@ class UncaughtExceptionLoggerTest {
     }
 
     @Test
+    fun taskNumberComesFromSupplier() {
+        val log = RecordingLog()
+        val logger = UncaughtExceptionLogger(log, null) { 7 }
+
+        logger.uncaughtException(Thread.currentThread(), IllegalStateException("x"))
+
+        val event = log.events.single() as LogEvent.Uncaught
+        assertEquals(7, event.task)
+    }
+
+    @Test
     fun previousHandlerRunsWhenAppendBlockingThrows() {
         val log = RecordingLog()
         log.failure = Error("disk")
         var called = false
-        val logger = UncaughtExceptionLogger(log) { _, _ -> called = true }
+        val logger = UncaughtExceptionLogger(log, Thread.UncaughtExceptionHandler { _, _ -> called = true })
 
         logger.uncaughtException(Thread.currentThread(), IllegalStateException("界面文字"))
 

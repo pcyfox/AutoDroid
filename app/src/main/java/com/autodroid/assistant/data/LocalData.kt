@@ -16,4 +16,7 @@ object LocalData {
 
     /** 已验证说法目录。 */
     const val SKILLS_DIR = "skills"
+
+    /** 已验证说法文件名，放在说法目录里。 */
+    const val VERIFIED_PHRASES_FILE = "verified_phrases.json"
 }

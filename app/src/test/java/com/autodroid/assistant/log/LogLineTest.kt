@@ -93,6 +93,81 @@ class LogLineTest {
         assertEquals(1, parsed.getInt("task"))
     }
 
+    @Test
+    fun completedLineIsOk() {
+        val line = encode(
+            LogEvent.Terminal(task = 1, reason = null),
+            "2026-12-02T19:33:00+08:00",
+        )
+
+        assertEquals(
+            """{"t":"2026-12-02T19:33:00+08:00","task":1,"tool":"-","result":"ok"}""",
+            line,
+        )
+        assertRoundTrip(
+            line = line,
+            t = "2026-12-02T19:33:00+08:00",
+            task = 1,
+            tool = "-",
+            result = "ok",
+        )
+    }
+
+    @Test
+    fun trailingFailureCarriesCauseInResult() {
+        val line = encode(
+            LogEvent.Terminal(
+                task = 2,
+                reason = StopReason.TrailingObservationFailed,
+                cause = StopReason.DumpFailed,
+            ),
+            "2026-12-02T19:34:00+08:00",
+        )
+
+        assertEquals(
+            """{"t":"2026-12-02T19:34:00+08:00","task":2,"tool":"-","result":"fail:TrailingObservationFailed:DumpFailed"}""",
+            line,
+        )
+        assertRoundTrip(
+            line = line,
+            t = "2026-12-02T19:34:00+08:00",
+            task = 2,
+            tool = "-",
+            result = "fail:TrailingObservationFailed:DumpFailed",
+        )
+    }
+
+    @Test
+    fun toolLineKeepsSixFieldShape() {
+        val line = encode(
+            LogEvent.Tool(task = 1, tool = "tap_node", arg = "node:4", ms = 120),
+            "2026-12-02T19:35:00+08:00",
+        )
+
+        assertEquals(
+            """{"t":"2026-12-02T19:35:00+08:00","task":1,"tool":"tap_node","arg":"node:4","result":"ok","ms":120}""",
+            line,
+        )
+        val parsed = JSONObject(line)
+        assertEquals(
+            setOf("t", "task", "tool", "arg", "result", "ms"),
+            parsed.keys().asSequence().toSet(),
+        )
+    }
+
+    @Test
+    fun observationLineOmitsArg() {
+        val line = encode(
+            LogEvent.Tool(task = 1, tool = "get_screen", ms = 2400),
+            "2026-12-02T19:36:00+08:00",
+        )
+
+        val parsed = JSONObject(line)
+        assertFalse(parsed.has("arg"))
+        assertEquals("ok", parsed.getString("result"))
+        assertEquals(2400, parsed.getInt("ms"))
+    }
+
     private fun encode(event: LogEvent, time: String): String {
         return LogLine.encode(LogLine.record(event, OffsetDateTime.parse(time)))
     }

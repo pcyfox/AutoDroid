@@ -34,6 +34,9 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.open_settings).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
+        findViewById<Button>(R.id.open_task).setOnClickListener {
+            startActivity(Intent(this, TaskActivity::class.java))
+        }
 
         // StateFlow 会重放当前值，所以旋转屏幕不会重新建 shell。
         scope.launch {

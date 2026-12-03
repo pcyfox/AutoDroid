@@ -207,5 +207,8 @@ class ScreenDumperTest {
             commands += command
             return onExec(command)
         }
+
+        override fun close() {
+        }
     }
 }
