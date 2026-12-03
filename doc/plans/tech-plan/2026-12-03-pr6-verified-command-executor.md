@@ -21,7 +21,7 @@ PR4 的 `perception` 和 PR5 的 `safety` 只有 Tech Plan，代码还没进仓�
 - `input keyevent KEYCODE_HOME`、`KEYCODE_APP_SWITCH` 退出 0，stdout 为空。root 域 `input tap` 退出 0 且无 stdout 已由架构记录；`input swipe 540 1800 540 700 250` 的耗时 0.330 秒也已由可行性评估记录。
 - 设备当前可能停在锁屏或通知栏展开状态。界面相关的设备测试要先解锁，并关掉通知栏。应用是否已授权 root 按实现时的 uid 重新核对；`connectedDebugAndroidTest` 结束后应用会被卸载。
 
-这些核对只证明 adb / root shell 上的输出格式，不代表执行器里的整行已经通过 PR6 的设备测试。下面所有新命令都先按候选处理，验证结果写进执行记录后才算目录里的已验证行。
+这些核对证明 adb / root shell 上的输出格式和整行可执行，不代表执行器里的整行已经通过 PR6 的设备测试。下面所有新命令在执行器里仍按候选处理，设备测试结果写进执行记录后才算目录里的已验证行。
 
 ## 核心目标
 
@@ -98,7 +98,7 @@ internal object VerifiedCommands {
 - `all` 是目录的唯一清单，JVM 测试按它检查 id、构建号、空 stdout 标志和重复项。
 - 目录是 `internal`，生产代码只有 `CommandExecutor` 读它；PR7 的本地过程按动作调用 `CommandExecutor` 的入口，不按 id 取记录，也不直接拿命令字符串。PR11 只读已验证应用清单，不碰命令目录。
 
-**带参数的记录用整行模板。** `commandLine` 里用命名占位符保存一条完整命令，例如 `input tap {x} {y}`。`render(values)` 只接受 `Int`、`VerifiedApps` 清单里的包名和经过 `parseResolvedComponent` 校验的组件字符串，替换后检查没有残留的 `{`、没有多余参数，再把整行交给 `RootShell.exec`。这是对架构「`commandLine` 是整行跑通的命令」的唯一扩展：点击坐标、包名、亮度和音量本来就是运行时值，逐值存一条记录不可行。模板本身和每个实际值都要在设备上跑通；验证记录里写的是实际渲染后的整行。这条扩展需要 Owner 确认。
+**带参数的记录用整行模板。** `commandLine` 里用命名占位符保存一条完整命令，例如 `input tap {x} {y}`。`render(values)` 只接受 `Int`、`VerifiedApps` 清单里的包名和经过 `parseResolvedComponent` 校验的组件字符串，替换后检查没有残留的 `{`、没有多余参数，再把整行交给 `RootShell.exec`。这是对架构「`commandLine` 是整行跑通的命令」的唯一扩展：点击坐标、包名、亮度和音量本来就是运行时值，逐值存一条记录不可行。模板本身和每个实际值都要在设备上跑通；验证记录里写的是实际渲染后的整行。架构的 `VerifiedCommand` 段已写明这个模板规则。
 
 `press_key` 不接受字符串。`PressKey` 枚举只有 `Home`、`Back`、`Recents`、`Enter`，各自带日志用的 `logName`；模型或其他调用方给的字符串在 PR13 就转成枚举，未知值拒绝，不会到达命令目录。
 
@@ -120,9 +120,9 @@ internal object VerifiedCommands {
 
 ### 命令表
 
-下表全部是候选，整行都待设备验证。2026-12-03 只核对了部分命令在 adb / root shell 上的输出格式，见下面的说明；这不等于执行器里的整行已经跑通。`allowsEmptyStdout` 是按架构规则和预期输出先定的值，设备测试确认后以实际结果为准。
+下表是命令目录的完整清单。2026-12-03 已在 `CP3A.261005.005` 的 root shell 上逐条核对了全部整行，见下面的说明；执行器设备测试通过后才算全部验证。`allowsEmptyStdout` 以这次核对和架构规则为准，设备测试再复核。
 
-| id | 候选 `commandLine`（待设备验证） | `allowsEmptyStdout` | 用途 |
+| id | `commandLine` | `allowsEmptyStdout` | 用途 |
 | --- | --- | --- | --- |
 | `press_home` | `input keyevent KEYCODE_HOME` | true | `press_key(home)` |
 | `press_back` | `input keyevent KEYCODE_BACK` | true | `press_key(back)` |
@@ -133,21 +133,23 @@ internal object VerifiedCommands {
 | `foreground_package` | `dumpsys activity activities \| grep -m1 ResumedActivity` | false | `tap_node` 点击前核对 |
 | `resolve_activity` | `cmd package resolve-activity --brief {package}` | false | `launch_app` 找启动组件 |
 | `start_activity` | `am start -W -n {component}` | false | `launch_app` 启动 |
-| `open_settings` | `am start -W -a android.settings.SETTINGS` | false | 本地 WLAN 过程的第一步 |
+| `open_settings` | `am start -W -a android.settings.SETTINGS --activity-clear-top` | false | 本地 WLAN 过程的第一步 |
 | `read_brightness` | `cmd display get-brightness --unit percentage` | false | 亮度读取 |
 | `read_brightness_mode` | `settings get system screen_brightness_mode` | false | 自动亮度判断 |
-| `write_brightness` | `cmd display set-brightness {value} --unit percentage` | false | 亮度写入 |
+| `write_brightness` | `cmd display set-brightness {value} --unit percentage` | true | 亮度写入 |
 | `read_volume` | `cmd media_session volume --stream 3 --get` | false | 媒体音量范围 |
 | `write_volume` | `cmd media_session volume --stream 3 --set {value}` | false | 媒体音量写入 |
 
 说明：
 
-- 四条 `input keyevent` 的键名来自架构的 `KEYCODE_HOME`、`KEYCODE_BACK`、`KEYCODE_APP_SWITCH`、`KEYCODE_ENTER`。`KEYCODE_HOME` 和 `KEYCODE_APP_SWITCH` 已在 2026-12-03 核对退出 0 且 stdout 为空；`KEYCODE_BACK`、`KEYCODE_ENTER` 在设备测试里逐条跑。
-- `input tap`、`input swipe`、`input keyevent` 的 `allowsEmptyStdout` 固定为真，这是架构对注入命令的明确要求。点击成功可以没有标准输出，不能按默认规则判成 `CommandFailed`。
-- `write_brightness` 的参数顺序来自 2026-12-03 的 `cmd display help`：`set-brightness BRIGHTNESS [--id DISPLAY_ID] [--unit UNIT]`。这里还没有执行过写入，因为设备当前自动亮度是 `1`；成功时是否为空 stdout 也还没有核对，所以先按缺省 `false`。
-- `write_volume` 的 `--set INDEX` 来自 `cmd media_session help`，并已在 `--set 0` 上核对退出 0，stdout 是三行 `[V]`，所以 `allowsEmptyStdout` 为 `false`。
-- `read_brightness` 已核对返回 float；`read_brightness_mode` 已核对返回 `1`；`read_volume` 已核对多行输出里有 `range [0..25]`。这三条仍要在执行器里跑，因为执行器走的是应用自己的 root shell，不是 adb。
-- `launch_app` 用 `resolve_activity` 加 `start_activity` 两条命令。`am start -p <包名>` 在本机对时钟成功、对本应用失败，不作为目录记录。`monkey` 也不作为记录：它会注入事件，输出噪音大，不适合受控启动。
+- 四条 `input keyevent` 的键名来自架构的 `KEYCODE_HOME`、`KEYCODE_BACK`、`KEYCODE_APP_SWITCH`、`KEYCODE_ENTER`。2026-12-03 已在 `CP3A.261005.005` 上逐条核对：四条都退出 0、stdout 为空；`HOME` 回到 `bitpit.launcher`，`APP_SWITCH` 打开最近任务，`ENTER` 在设置搜索框里提交。
+- `input tap`、`input swipe`、`input keyevent` 的 `allowsEmptyStdout` 固定为真。2026-12-03 用 `tap` 从设置首页进入「网络和互联网」，用 `swipe 540 1800 540 600 250` 让设置首页变化（dump 节点 72 → 86，56 个 bounds 改变），两条都退出 0 且 stdout 为空。
+- `write_brightness` 的参数顺序来自 `cmd display help`。2026-12-03 关闭自动亮度后写入 40，读回 `40.000004`，stdout 为空，退出 0；随后恢复亮度并打开自动亮度。所以 `allowsEmptyStdout` 改为 `true`，不能按缺省 `false` 判成 `CommandFailed`。
+- `write_volume` 的 `--set INDEX` 来自 `cmd media_session help`。2026-12-03 写入 5 后读回 5，再恢复 0；stdout 是多行 `[V]`，所以 `allowsEmptyStdout` 仍为 `false`。
+- `read_brightness` 返回 float（本次 `63.77536`）；`read_brightness_mode` 返回 `1`；`read_volume` 返回 `[V] volume is 0 in range [0..25]`。这三条仍要在执行器里跑，因为执行器走的是应用自己的 root shell，不是 adb。
+- `open_settings` 不带清栈参数时，2026-12-03 从已有设置任务回到的是上次的 `SubSettings` 子页，不是设置首页；加 `--activity-clear-top` 后落到 `SettingsHomepageActivity`，从设置子页和桌面都能回到首页。目录记录必须带这个参数。
+- `foreground_package` 在 launcher、时钟、设置和设置搜索页（键盘打开）都读到了对应应用包名，没有读成输入法；输出前缀可能是 `topResumedActivity=`。`dumpsys` 管道关闭时会往 stderr 打 `Broken pipe`，退出码仍为 0，执行器忽略 stderr。
+- `launch_app` 用 `resolve_activity` 加 `start_activity` 两条命令。2026-12-03 对时钟和 AutoDroid 都解析出组件并以 `Status: ok` 启动；`am start -p <包名>` 对本应用失败，`monkey` 会注入事件且输出噪音大，两者都不进目录。
 
 ### 输出判定
 
@@ -166,8 +168,8 @@ root 不可用时 `RootShell.exec` 返回退出码 -1、输出为空，`commandE
 
 `allowsEmptyStdout` 的边界：
 
-- 为真的记录：四条 `input keyevent`、`tap`、`swipe`。这是架构点名的注入命令，成功时可以没有标准输出。
-- 为假的记录：其余八条，包括两条写命令和全部读取。这些命令按架构的缺省规则处理，空输出说明命令没有按预期工作。写命令如果在本机验证中出现「成功但 stdout 为空」，把对应记录改成 true，并在验证记录里写明实际输出；`write_volume` 在 2026-12-03 的 adb 核对里有三行 `[V]` 输出，不走这条。
+- 为真的记录：四条 `input keyevent`、`tap`、`swipe`、`write_brightness`。四条按键、点击和滑动是架构点名的注入命令，成功时可以没有标准输出；`write_brightness` 在 2026-12-03 的本机核对中成功时 stdout 为空。
+- 为假的记录：其余八条，包括 `foreground_package`、`resolve_activity`、`start_activity`、`open_settings`、三条读取和 `write_volume`。这些命令按架构的缺省规则处理，空输出说明命令没有按预期工作。`write_volume` 在 2026-12-03 的 adb 核对里有三行 `[V]` 输出，不走空输出成功。
 - `resolve_activity` 的 `No activity found` 是非空 stdout，按成功返回给执行器，再由执行器判成 `AppNotVerified`。空 stdout 仍是 `CommandFailed`。
 - `start_activity` 的 `Status: ok` 是非空 stdout；退出 0 但输出里没有 `Status: ok` 时，执行器判成 `CommandFailed`。
 
@@ -205,7 +207,7 @@ ActivityRecord\{[^}]*\s+u\d+\s+([A-Za-z0-9_.]+)/
 
 读不到时 `tap_node` 不点击，返回 `ForegroundUnavailable`，按 `NodeIdExpired` 处理：第一次把错误文本回给模型，第二次同一目标停止。读取本身的超时、非 0、空输出和解析失败都归 `ForegroundUnavailable`，不单报 `CommandTimeout`，因为这条读取不产生动作，架构对它的失败只给了 `NodeIdExpired`。shell 在等待期间退出（`cancelled = true`）返回 `ExecResult.Cancelled`；协程取消按 PR2 的契约原样抛出 `CancellationException`，不转成结果。
 
-一次点击只跑这一条前台命令，不在失败后再试第二条候选。哪条候选最终写进目录，由设备测试在键盘打开、键盘关闭两种状态下确认，通知栏展开和锁屏用「手工检查」记录；确认后只保留一条。
+一次点击只跑这一条前台命令，不在失败后再试第二条候选。目录只保留 `dumpsys activity activities | grep -m1 ResumedActivity` 这一条；2026-12-03 已在 launcher、时钟、设置和设置搜索页（键盘打开）核对到正确包名。设备测试继续覆盖通知栏展开和锁屏，记录实际输出，不因此增加第二条候选。
 
 ### tap_node
 
@@ -243,14 +245,14 @@ PR13 网关只做参数层的事：工具名在八个之内、`argumentsJson` �
 
 ### 已验证应用
 
-`VerifiedApps` 是安装包内的只读清单，初始只放两个已经在本机确认安装的应用：
+`VerifiedApps` 是安装包内的只读清单，固定放两个已经在本机确认安装的应用：
 
 | 包名 | 名称 | 为什么选它 |
 | --- | --- | --- |
 | `com.google.android.deskclock` | 时钟 | 系统应用，Pixel 8 自带；启动后有独立界面，适合做 `launch_app` 和点击的设备检查 |
 | `com.autodroid.assistant` | AutoDroid 自己 | 本机演示应用，随本应用一起安装；不引入第二个模块，也不依赖额外 APK |
 
-`com.google.android.calculator` 也已安装，可以作为第三个候选；如果设备测试发现时钟不可用，用它替换，清单总数仍保持 1–3 个。不加入 `com.android.settings`：架构规定打开设置走已验证的设置命令，不算 `launch_app` 的目标。不加入 `bitpit.launcher`：回到桌面用 `press_key(home)`，不绑定桌面包名。
+`com.google.android.calculator` 也已安装，但不进这份清单：PR14 的五条固定任务不需要它，当前两个应用已经覆盖启动、导航和中文写入。以后要用计算器，按下面的 APK 更新规则新增并重新验证。不加入 `com.android.settings`：架构规定打开设置走已验证的设置命令，不算 `launch_app` 的目标。不加入 `bitpit.launcher`：回到桌面用 `press_key(home)`，不绑定桌面包名。
 
 **安装和启动怎么验证。** `launchApp(packageName)` 的顺序：
 
@@ -510,14 +512,14 @@ app/src/androidTest/java/com/autodroid/assistant/exec/
 | 测试 | 覆盖 | 预期 |
 | --- | --- | --- |
 | `CommandCatalogTest` | 目录完整性 | `all` 的 id 集合与上表一致；每条 `verifiedBuild == VERIFIED_BUILD`；id 唯一；`commandLine` 非空、单行；`allowsEmptyStdout` 与上表一致；`isBuildVerified` 对 `CP3A.261005.005` 为真，对 `CP3A.261005.006`、空串为假 |
-| `CommandCatalogTest` | 渲染 | `tap(540, 1200)` 得到 `input tap 540 1200`；`swipe`、`start_activity`、`resolve_activity`、`write_brightness`、`write_volume` 各自的渲染结果与表一致；缺参数、多参数、残留 `{`、组件格式不对都抛 `IllegalArgumentException`；全限定组件和 `com.autodroid.assistant/.ui.MainActivity` 简写都能渲染 |
+| `CommandCatalogTest` | 渲染 | `tap(540, 1200)` 得到 `input tap 540 1200`；`swipe`、`start_activity`、`resolve_activity`、`open_settings`、`write_brightness`、`write_volume` 各自的渲染结果与表一致；缺参数、多参数、残留 `{`、组件格式不对都抛 `IllegalArgumentException`；全限定组件和 `com.autodroid.assistant/.ui.MainActivity` 简写都能渲染 |
 | `CommandOutputTest` | 退出码和空 stdout | 退出 0 + 空 stdout + `allowsEmptyStdout=true` 返回 null；同一结果 + false 返回 `CommandFailed`；退出 1 返回 `CommandFailed`；`timedOut` 返回 `CommandTimeout`；只有空白的 stdout 按空处理；stderr 非空不改变结果。`cancelled` 由 `CommandExecutorTest` 覆盖 |
 | `ForegroundPackageTest` | 前台包解析 | `topResumedActivity=ActivityRecord{... u0 com.google.android.deskclock/...}` 得到 `com.google.android.deskclock`；`ResumedActivity: ActivityRecord{...}` 同样；`topResumedActivity=null`、`mCurrentFocus=Window{... NotificationShade}`、空输出都返回 null；两行 `ActivityRecord` 时取第一行 |
 | `TapTargetTest` | 目标和祖先 | 可点击节点取自己；不可点击节点取最近可点击祖先；没有祖先、父编号缺失、环、`bounds` 为空、编号不存在分别得到对应错误；中心点按整数除法 |
 | `BrightnessParseTest` | float 和模式 | `55.066006` → 55；`55.5` → 56；`100.4` → 100；`-0.4` → 0；`101`、空串、`NaN`、`Infinity` → 无效；模式 `0` / `1` / `null` / `2` 分别得到 `Off`、`On`、null、null |
 | `VolumeParseTest` | 多行范围和当前值 | 四行 `[V]` 输出取到 `0..25` 和当前 0；`range [0..15]` 同样；缺 `range`、`min > max`、当前值越界、空输出 → 无效；边界值 `min` / `max` 合法 |
-| `VerifiedAppsTest` | 清单 | 1–3 个包；无重复；都是合法包名；包含时钟和 AutoDroid；不包含设置和桌面；`verifiedPackage` 只返回清单原字符串 |
-| `CommandExecutorTest` | 执行器分支 | 假 `ShellRunner` 下：构建号不符返回 `BuildMismatch` 且不 exec；四条按键选对记录；点击成功、编号过期、无祖先、空 bounds、前台读不到、前台不一致、点击非 0、超时、shell 取消；启动未列包、解析不到组件、启动失败；打开设置成功、输出没有 `Status: ok`；自动亮度 `1` 拒绝写入、模式 `0` 写入、模式读不到不写；亮度读取无效、亮度越界；音量范围解析失败、音量越界；`swipe` 非法参数。读取和写命令的成功用例给可解析的非空 stdout，注入命令的成功用例给空 stdout；写命令的空 stdout 按 `CommandFailed` 覆盖 |
+| `VerifiedAppsTest` | 清单 | 恰好两个包；无重复；都是合法包名；包含时钟和 AutoDroid；不包含设置、桌面和计算器；`verifiedPackage` 只返回清单原字符串 |
+| `CommandExecutorTest` | 执行器分支 | 假 `ShellRunner` 下：构建号不符返回 `BuildMismatch` 且不 exec；四条按键选对记录；点击成功、编号过期、无祖先、空 bounds、前台读不到、前台不一致、点击非 0、超时、shell 取消；启动未列包、解析不到组件、启动失败；打开设置成功、输出没有 `Status: ok`；自动亮度 `1` 拒绝写入、模式 `0` 写入、模式读不到不写；亮度读取无效、亮度越界；音量范围解析失败、音量越界；`swipe` 非法参数。读取命令的成功用例给可解析的非空 stdout，注入命令的成功用例给空 stdout；写亮度允许空 stdout，写音量仍按空 stdout 判 `CommandFailed` |
 
 `CommandExecutorTest` 不依赖 Android 类，`build` 用固定字符串，`ScreenNode` 和 `ObservationStore` 用 PR4 的纯 Kotlin 类型。
 
@@ -531,7 +533,7 @@ app/src/androidTest/java/com/autodroid/assistant/exec/
 | `TapDeviceTest` | `tap` | 设置首页 dump，点一个可点击行；重新 dump 后点一个不可点击文字节点；再用过期编号和切到桌面后的旧观察各试一次 | 两次有效点击进入下一层；过期编号、前台不一致都返回对应错误，屏幕不变化；空 bounds 由 `TapTargetTest` 覆盖 |
 | `LaunchAppDeviceTest` | `resolve_activity`、`start_activity` | 对 `VerifiedApps.packages` 每个包调用 `launchApp`；再试一个不在清单的包和一个不存在的包 | 每个清单包启动后前台包等于目标包名；未列包和不存在的包返回 `AppNotVerified`，不启动 |
 | `OpenSettingsDeviceTest` | `open_settings` | 从桌面、设置子页和本应用前台各调用一次 `openSettings()` | 每次都落到设置首页；输出里有 `Status: ok`；命令退出 0 |
-| `BrightnessDeviceTest` | `read_brightness`、`read_brightness_mode`、`write_brightness` | 用测试夹具把自动亮度设为 `1` 后读值和 `setBrightness(40)`；再设为 `0` 后读值、写 40、再读、恢复原值 | `1` 时 `AutoBrightnessOn`，自动亮度仍为 `1`，亮度读回不变；`0` 时写入成功，读回 40 ± 1，自动亮度仍为 `0`；恢复后读回原值。不发出写命令由 `CommandExecutorTest` 覆盖 |
+| `BrightnessDeviceTest` | `read_brightness`、`read_brightness_mode`、`write_brightness` | 用测试夹具把自动亮度设为 `1` 后读值和 `setBrightness(40)`；再设为 `0` 后读值、写 40、再读、恢复原值 | `1` 时 `AutoBrightnessOn`，自动亮度仍为 `1`，亮度读回不变；`0` 时写入成功（stdout 为空也算成功），读回 40 ± 1，自动亮度仍为 `0`；恢复后读回原值。不发出写命令由 `CommandExecutorTest` 覆盖 |
 | `VolumeDeviceTest` | `read_volume`、`write_volume` | 读范围；写范围下限；再读；恢复原值；写范围外一个值 | 读到的范围包含下限和上限；下限写入成功并读回；越界返回 `VolumeOutOfRange`，音量读回不变；当前设备读到的范围是 0–25。不发出写命令由 `CommandExecutorTest` 覆盖 |
 | `SwipeDeviceTest` | `swipe` | 打开设置，dump 一次，按当前 bounds 从下往上滑，再 dump | 命令成功（空 stdout 也算）；两次观察的节点集合或 bounds 有变化；坐标不来自 `wm size` |
 
@@ -579,18 +581,18 @@ adb -s <pixel-serial> shell 'pm list packages com.google.android.deskclock'
 
 ## 风险与决策
 
-- **所有新命令先按候选处理。** 2026-12-03 的 adb 核对只证明输出格式；执行器走应用自己的 root shell，整行仍要在设备测试里跑通。候选失败时记录实际输出，改目录或解析器后重跑，不把猜测写进 `VerifiedCommands`。没有跑通的命令不留在仓库里。
+- **所有新命令先按候选处理。** 2026-12-03 的 adb 和 root shell 核对证明输出格式；执行器走应用自己的 root shell，整行仍要在设备测试里跑通。候选失败时记录实际输出，改目录或解析器后重跑，不把猜测写进 `VerifiedCommands`。没有跑通的命令不留在仓库里。
 - **R5：构建号变化时停用整表。** 系统季度更新后，`Build.DISPLAY` 不再等于 `VERIFIED_BUILD`，执行器返回 `BuildMismatch`，任务在检查设备停止；不跑旧命令，也不自动改写。新构建上的候选要重新跑设备测试，验证结果写进执行记录后才更新目录。
-- **前台包命令的 root / shell 差异。** root 下看到 `topResumedActivity=`，普通 shell 下看到 `ResumedActivity:`；解析器按 `ActivityRecord` 里的包名，不看前缀。`mCurrentFocus` 在锁屏和通知栏展开时返回 `NotificationShade`，已排除。最终只保留一条候选，设备测试覆盖键盘、通知栏和锁屏。
-- **前台读取失败按 `NodeIdExpired`。** 读取的超时、非 0、空输出和解析失败都不点击，统一返回 `ForegroundUnavailable`。这是按架构「读不到...按 `NodeIdExpired` 处理」做的决定；如果 Owner 希望把超时单独记成 `CommandTimeout`，只需改执行器的映射，不动命令目录。
+- **前台包命令的 root / shell 差异。** root 下看到 `topResumedActivity=`，普通 shell 下看到 `ResumedActivity:`；解析器按 `ActivityRecord` 里的包名，不看前缀。`mCurrentFocus` 在锁屏和通知栏展开时返回 `NotificationShade`，已排除。目录只保留 `dumpsys activity activities | grep -m1 ResumedActivity` 这一条，设备测试覆盖键盘、通知栏和锁屏。
+- **前台读取失败按 `NodeIdExpired`。** 读取的超时、非 0、空输出和解析失败都不点击，统一返回 `ForegroundUnavailable`。这是按架构「读不到...按 `NodeIdExpired` 处理」做的决定；读取的超时、非 0、空输出和解析失败都走这一条，不单独记 `CommandTimeout`，也不动命令目录。
 - **`Build.DISPLAY` 还没有在应用里核对。** 设备测试先确认它等于 `getprop ro.build.display.id`。如果这个构建上不相等，增加一条 `getprop ro.build.display.id` 记录，再按同样的检查；不静默降级成不检查。
-- **模板 `commandLine` 是架构没有写明的扩展。** 架构说 `commandLine` 是整行跑通的命令；点击、包名、亮度和音量是运行时值，逐值存记录不可行。本 Plan 用命名占位符保存整行模板，渲染后的实际整行在设备验证记录里写明。这条需要 Owner 确认；如果不接受，PR6 的点击和带参数命令无法按当前目录形状实现。
+- **模板 `commandLine` 已写进架构。** 架构的 `VerifiedCommand` 段现在允许命名占位符保存整行模板；点击、包名、亮度和音量是运行时值，逐值存记录不可行。本 Plan 的 `render` 只接受整数、清单内包名和校验过的组件，渲染后的实际整行在设备验证记录里写明。
 - **`BuildMismatch` 不在 PR5 的停止原因清单里。** 架构的停止原因表有它，本 PR 是生产者，所以本 PR 加。PR5 先合并时不要重复加；PR5 的清单只是它自己能生产的六个，不是完整表。
-- **亮度写入命令还没有执行过。** `cmd display help` 确认了 `set-brightness BRIGHTNESS [--id] [--unit]` 的顺序，但设备当前自动亮度是 `1`，按产品规则不能写。实现时先关自动亮度，写 40、读回、恢复；如果写命令会把自动亮度改回 `1`，这条候选不能用于产品，亮度写入不算完成。
+- **亮度写入命令已在 root shell 核对。** 2026-12-03 关闭自动亮度后写入 40，读回 `40.000004`，stdout 为空，随后恢复亮度和自动亮度；`cmd display help` 也确认了 `set-brightness BRIGHTNESS [--id] [--unit]` 的顺序。执行器设备测试仍要按应用自己的 root shell 重跑一次；如果写命令会把自动亮度改回 `1`，亮度写入不算完成。
 - **亮度读取是 float，不是整数百分比。** 当前读数 `50.258827`、`65.83229` 会随环境光变化；解析取整后比较 0–100，不把某一次读数写死。`settings get system screen_brightness` 是 `16`，不是百分比，不拿它替代 `cmd display`。
 - **音量范围是运行时值。** 当前是 0–25，不是 0–15。解析要跳过 `[V]` 开头的诊断行，找 `range [a..b]`；不假设第一行或最后一行。写命令 `--set INDEX` 已核对，读取失败时不写。
 - **启动命令用 `resolve_activity` 加 `start_activity`。** `am start -p <包名>` 对本应用失败，`monkey` 会注入事件且输出噪音大，两者都不进目录。`resolve-activity` 同时回答「已安装」和「有启动入口」；启动成功看 `Status: ok`，不看退出码以外的文本猜测。
-- **已验证应用清单是 APK 内容。** 推荐时钟和 AutoDroid，计算器作为备选；最终以设备测试为准。新增应用要改清单、在本机验证、跑设备测试、发新 APK；不做运行时编辑、不扫描全部应用、不申请 `QUERY_ALL_PACKAGES`。清单为空时 `launch_app` 不可用，PR6 合并前至少保留一个可用包。
+- **已验证应用清单是 APK 内容。** 清单固定为时钟和 AutoDroid，计算器不进清单。新增应用要改清单、在本机验证、跑设备测试、发新 APK；不做运行时编辑、不扫描全部应用、不申请 `QUERY_ALL_PACKAGES`。清单为空时 `launch_app` 不可用，PR6 合并前至少保留一个可用包。
 - **PR4 依赖已补进架构的 PR6 依赖行。** 架构 PR6 现在写依赖 PR2、PR3、PR4；`tap_node` 需要 PR4 的 `ObservationStore` 和 `ScreenNode`。实现顺序按 PR4 → PR6；如果 PR4 还没落地，PR6 只能先写测试和目录，不能编译执行器。PR6 自己的依赖表也已列 PR4，两处一致。
 - **PR6 不写日志。** 执行器返回错误和值，PR7 在任务边界按六字段白名单写 `tool` / `arg` / `ms`。PR6 没有任务序号，写 `task: 0` 的工具行会和 PR3 的停止行混在一起，意义不大；日志字段的跨 PR 契约由 PR7 接。
 - **设备测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；按当时的 uid 在 Magisk 超级用户页重新授权，再做界面和 PR2 / PR3 的回归。

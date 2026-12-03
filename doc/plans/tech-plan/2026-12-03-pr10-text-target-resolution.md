@@ -300,15 +300,15 @@ adb -s <pixel-serial> shell am start -W -n com.autodroid.assistant/.ui.MainActiv
 
 ## 风险与决策
 
-- **bounds 精确相等是暂定选择。** 架构只写按 bounds 找回，没有写容差。dump 和无障碍树都来自 `AccessibilityNodeInfo`，本 Plan 先用四边精确相等，避免容差把相邻输入框或列表行误配成同一个。若设备测试发现同一节点在两次读取之间有稳定的 1–2 像素差，先记录实际四边和出现条件，再由 Owner 决定是否加容差；不静默放宽。这条需 Owner 确认。
+- **bounds 初版用四边精确相等。** 架构只写按 bounds 找回，没有写容差。dump 和无障碍树都来自 `AccessibilityNodeInfo`，精确相等避免容差把相邻输入框或列表行误配成同一个。设备测试如果记录到同一节点在两次读取之间有稳定的 1–2 像素差，先记录实际四边和出现条件，另开改动再讨论容差；本 PR 不放宽。
 - **成功判定用 action true + 读回相等。** 架构现在已经这样规定 `type_text` 的成功标准。只看 `performAction` 返回值会把「动作被接受但文本被输入过滤器改掉」当成成功；读回能发现这一类。读回依赖 `AccessibilityNodeInfo.refresh()` 在 `ACTION_SET_TEXT` 后能读到新文本，设备测试要确认标准 `EditText` 和系统设置搜索框都成立。不再保留「只看 action 返回值」的候选。
-- **多个候选直接停止。** 架构说找回「同一个」节点；两个候选在 id、bounds、text 上完全一致时，应用无法证明哪一个是观察里的那一个。本 Plan 不按焦点、遍历顺序、类名或包名挑，返回 `InputChannelUnavailable`。代价是极少数重叠节点无法写入；换来的是不写错框。这条需 Owner 确认。
+- **多个候选直接停止。** 架构说找回「同一个」节点；两个候选在 id、bounds、text 上完全一致时，应用无法证明哪一个是观察里的那一个。本 Plan 不按焦点、遍历顺序、类名或包名挑，返回 `InputChannelUnavailable`。代价是极少数重叠节点无法写入；换来的是不写错框。这条已定为实现规则。
 - **`type_text` 的动作后复查不参与指纹。** 架构现在明确：`type_text` 仍做复查观察以刷新 text，但不参与结构指纹比较，成功以 action true 加读回一致为准。PR10 不做复查；PR13 按架构实现复查观察，不会把非焦点写入误判成 `NoScreenChange`。
 - **`editable` 有两个来源。** 观察里的 `editable` 由 PR4 的 dump 规则给出（有 `editable` 属性就用，否则按 `EditText` / `AutoCompleteTextView` 类名判断）；无障碍节点用 `AccessibilityNodeInfo.isEditable`。两者不一致时，PR10 返回 `InputChannelUnavailable` 或 `TargetNotEditable`，不会写入非标准可编辑控件。PR10 只承诺标准 `EditText`；WebView、自定义编辑器和只收按键的输入框不在范围内。
-- **不核对前台包名。** 架构的 `type_text` 规则只写 resource-id、bounds 和 text；`tap_node` 才有点击前的前台包校验。resource-id 通常带包名前缀，能挡住跨应用误配；没有 id 的节点只靠 bounds 和 text，如果使用者恰好在观察和执行之间切到另一个应用、同位置又有同文本的空输入框，理论上可能误配。本 Plan 按架构的三字段实现；若 Owner 要求像 `tap_node` 一样加 `packageName` 核对，需要在三个匹配字段之外再加一条并补测试。这条需 Owner 确认。
+- **不核对前台包名。** 架构的 `type_text` 规则只写 resource-id、bounds 和 text；`tap_node` 才有点击前的前台包校验。resource-id 通常带包名前缀，能挡住跨应用误配；没有 id 的节点只靠 bounds 和 text，如果使用者恰好在观察和执行之间切到另一个应用、同位置又有同文本的空输入框，理论上可能误配。本 Plan 按架构的三字段实现，不加 `packageName` 核对；`type_text` 的 resource-id 通常带包名前缀，已经覆盖常见的跨应用误配。以后要加前台包核对，需要另开改动并补测试。
 - **`refresh()` 后读回的时序没有单独测量。** `ACTION_SET_TEXT` 对标准 `EditText` 是同步设置文本，`refresh()` 应能读到新值；如果设备上出现刷新成功但读回仍旧文本，先记录是哪一个控件，再决定是否需要重新取根节点。本 Plan 不先加轮询或延迟。
 - **系统设置搜索框只按 `packageName` 和 `editable` 找。** 不写死搜索框的文字或 resource-id，避免把真实界面文字带进仓库。设备上先用 dump 确认搜索框确实是 `editable`，并且只有一个这样的节点；如果实际有多个，测试记录数量和 bounds，再决定选择规则。这是设备验证项，不是产品逻辑。
 - **PR10 不读 `confirmation.json`。** 三项确认是云端入口的门槛，由 PR8 的状态和 PR13 的入口控制。PR10 的执行器只检查服务连接和实际写入，不重复确认检查。PR13 必须按 PR8 的 `Confirmed` 状态创建云端入口，不能只依赖执行器的运行时结果。
 - **密码框由安全闸处理。** PR10 不检查 `password`，也不重复 PR5 的敏感界面判定。如果绕过安全闸直接对密码框调用 `type_text`，读回可能因为掩码而不一致，返回 `TextWriteMismatch`；这不是产品路径。
-- **停止原因在 PR10 加成员，停止行在 PR13 出现。** `exec` 不 import `task`，PR10 的 `TypeTextExecutor` 只返回 `ExecError.InputChannelUnavailable`；PR13 的网关把它映射成 `StopReason.InputChannelUnavailable` 并停止。PR10 的验收覆盖枚举、执行器结果和 JVM 测试；端到端停止日志行要等 PR13。若 Owner 要求 PR10 内就有可运行的停止行，需要把最小网关纳入本 PR，范围会扩大。
+- **停止原因在 PR10 加成员，停止行在 PR13 出现。** `exec` 不 import `task`，PR10 的 `TypeTextExecutor` 只返回 `ExecError.InputChannelUnavailable`；PR13 的网关把它映射成 `StopReason.InputChannelUnavailable` 并停止。PR10 的验收覆盖枚举、执行器结果和 JVM 测试；端到端停止日志行在 PR13 出现。PR10 不把最小网关纳入本 PR。
 - **设备测试依赖 PR8 的服务和手动启用。** `connectedDebugAndroidTest` 结束会卸载应用；重装后无障碍服务通常要重新启用，Magisk 授权也可能因 uid 变化要重做。测试前先确认服务已连接，否则所有写入用例都会得到 `InputChannelUnavailable`，不能当成产品失败。

@@ -204,7 +204,7 @@ object DeepSeekHistory {
 - schema 不写 `additionalProperties`，也不写 `strict`。模型多给的参数由 PR13 的网关拒绝并回错误文本，不走 HTTP 400。
 - `done.summary` 的 80 是 schema 提示；真正的长度检查仍在 PR13。`set_volume` 不写死上下限，schema 只有 integer，范围由 PR13 运行时读取。
 - 客户端不按 `ToolDefinitions.names` 拒绝未知工具名。未知名字仍作为一条 `ToolCall` 返回，由 PR13 的网关按「未知工具不执行，错误文本回传一次」处理。
-- 工具参数的英文名 `text`、`key`、`package`、`value` 是 PR12 第一次写下的协议名；架构表只给了中文参数说明，没有给英文键名。这四个名字需要 Owner 确认，若已有约定只改 `ToolDefinitions` 和 PR13 的解析，不改工具闭集或行为。
+- 工具参数的英文名固定为 `id`、`text`、`key`、`package`、`value`、`summary`；架构的工具协议段已经列出这组键名。PR12 的 `ToolDefinitions` 和 PR13 的解析使用同一组，不改工具闭集或行为。
 
 ### 消息模型
 
@@ -262,7 +262,7 @@ data class ChatMessage(
 - 解析顺序是先把每个 `tool_calls[i]` 的结构读出来，再交给调用方数个数。2 个调用里有一个缺 `function.name` 或 `arguments` 不是字符串时，按响应不可解析处理成 `ModelTransport`，不是 `ToolCallCount`；两种情况都不执行。
 - `arguments` 是 JSON 字符串，客户端只确认它是字符串，不调用 `JSONObject` 解析，不做类型转换，不检查字段是否齐全。字符串里是不是合法 JSON、有没有 `id`，由 PR13 的网关判断。这样客户端不会把参数对象当 Map 强转，也不会替网关改参数。
 - `content` 为 null 是正常的；工具调用那一轮通常就是 null。`reasoning_content` 缺失和 null 都记为 null，序列化时都省略。响应里出现空串时保留空串，因为「返回了就带回」包括空串。
-- 200 但 JSON 不合法、字段类型不对、`choices` 为空或不止一条，都按 `ModelTransport` 处理。架构的停止原因表只把 HTTP 400 归到 `ModelRejected`，没有给「200 但响应不可解析」单独的原因；这是最近映射，需要 Owner 确认，见「风险与决策」。
+- 200 但 JSON 不合法、字段类型不对、`choices` 为空或不止一条，都按 `ModelTransport` 处理。架构的 `ModelTransport` 行已经包含「HTTP 200 但响应不可解析」；不新增停止原因，也不归到 `ModelRejected`。
 - 不读 `finish_reason` 做特殊处理。参数被截断时 `arguments` 仍是一个字符串，交给 PR13 的网关报参数错误；客户端不补全、不重试。
 
 ### 传输、超时与取消
@@ -458,7 +458,7 @@ rm -f /tmp/pr12-spike.curl
 
 停止条件：
 
-- 400：停止实现。记录状态码和响应里的 `error.code` / `error.message`（不含密钥），不改模型名、不删 `thinking`、不删 `tools`、不换端点、不把 `reasoning_content` 补成 null 再试。由 Owner 决定是否要改架构。
+- 400：停止实现。记录状态码和响应里的 `error.code` / `error.message`（不含密钥），不改模型名、不删 `thinking`、不删 `tools`、不换端点、不把 `reasoning_content` 补成 null 再试。spike 停在这里，实际错误写进执行记录；改架构是另一项决定。
 - 其他非 200：记录状态。401 / 403 先换一把有效密钥重跑；404、429、5xx、3xx 停止并交 Owner。都不改客户端。
 - 60 秒读超时：停止并记录；不把 60 秒改大，也不加自动重试。
 - 200 但 `tool_calls` 不是 1：记录实际数量。客户端仍按「原样返回、PR13 停 `ToolCallCount`」实现，不因此加纠偏请求；如果稳定出现 0 或 2，PR13 前告诉 Owner，因为这会让云端任务无法推进。
@@ -555,18 +555,18 @@ opt-in 用 `--no-daemon`，让测试进程看到刚 `export` 的变量；复用 
 
 ## 风险与决策
 
-- **spike 400 就停，不改协议。** 400 可能来自模型名、`thinking`、`tool_choice` 或工具 schema。架构已经固定这套请求，PR12 不擅自换成 `deepseek-chat`、不删 `thinking`、不把 `tool_choice` 改成 `auto`。记录 `error.code` / `error.message`，交 Owner 决定是否要改架构；不改就停在 spike，不合并客户端。
-- **200 但响应不可解析的原因要 Owner 确认。** 停止原因表只把 HTTP 400 归 `ModelRejected`，没有给「200 但 JSON/字段不合法」单独的原因。本 Plan 用 `ModelTransport`，因为客户端没有拿到可用的 assistant 消息；它既不是 400，也不是连接失败。若 Owner 认为应归 `ModelRejected` 或新增原因，只改映射和测试，不改变解析规则。
+- **spike 400 就停，不改协议。** 400 可能来自模型名、`thinking`、`tool_choice` 或工具 schema。架构已经固定这套请求，PR12 不擅自换成 `deepseek-chat`、不删 `thinking`、不把 `tool_choice` 改成 `auto`。记录 `error.code` / `error.message`，停在 spike，不合并客户端；改架构是另一项决定。
+- **200 但响应不可解析归 `ModelTransport`。** 架构的 `ModelTransport` 行现在包含「HTTP 200 但响应 JSON 不合法、字段类型不对、`choices` 为空或不唯一」。客户端没有拿到可用的 assistant 消息，这条比 `ModelRejected` 准确；不新增停止原因。
 - **`reasoning_content` 是否返回还未验证。** 客户端两种都支持：返回就原样保留（包括空串），没返回就省略，不补 null。spike 只记录有无，不把思考打开；`deepseek-v4-pro` 和规划模式仍不提供。
 - **工具 schema 放 `model`，不放 `tool`。** PR12 不建工具网关，但请求必须带八个定义；schema 是请求协议，放在 `model/ToolDefinitions.kt` 让 PR12 能单独编译和测试。PR13 的 `tool` 包直接消费同一份清单，不再写第二份工具名；参数语义校验仍在 PR13，两边不一致由 PR13 的测试兜住。这是对「PR13 涉及八个工具」的边界划分，不改变工具闭集。
-- **四个工具参数英文名是新写的协议名。** 架构只给了中文参数说明；`text`、`key`、`package`、`value` 是本 Plan 选的最直白英文，`id` 和 `summary` 来自架构示例和表格。这四个名字需 Owner 确认；若已有约定，只改 `ToolDefinitions` 和 PR13 的解析，不改行为。
+- **工具参数英文名已写进架构。** 架构的工具协议段现在列出 `id`、`text`、`key`、`package`、`value`、`summary`；本 Plan 的 schema 和 PR13 的解析都使用这组键名。
 - **工具 schema 不写 `additionalProperties` 和 `strict`。** 不把参数校验推给服务端造成 400；多给的参数由 PR13 的网关拒绝并回错误文本，保持「错误文本回传一次」的既有语义。`done.summary` 的 80 只是 schema 提示，真正的长度检查在 PR13。
 - **60 秒是读超时，不是总时限。** 实现用 `setReadTimeout(60_000)`，不额外加 watchdog；正常响应一次读完。停止靠 `cancel()` 断开，不等 60 秒。若以后发现服务端按块慢慢返回，再讨论总时限，不把这次 spike 的耗时写进超时。
 - **`cancel()` 直接 `disconnect()`。** 不新开线程、不 join、不重试；主线程可以调用。PR13 的设备停止测试要记录主线程返回时间；如果本机的 `disconnect()` 会阻塞，再把这次调用投到 PR7 的 `stop` 单线程，接口和语义不变。取消后的 `ModelTransport` 必须由 PR13 按停止标志丢弃，不能记成网络失败。
 - **重定向关闭。** `instanceFollowRedirects=false`，3xx 按 `ModelTransport`。默认跟随重定向会把 `Authorization` 带到另一个主机；架构虽然固定了 URL，但代码仍要挡住这一条。不做证书锁定，因为对方换证书时单设备可以更新应用。
 - **密钥只在内存里过一次。** `loadApiKey()` 返回新数组，构造 `Bearer` 头后清零；`String` 头值由 JVM 管理，无法可靠清零，但只在这次请求的局部变量里，不存字段、不写日志、不写文件、不放进异常。这是 PR11 已知的 Java 字符串限制，不另造字符串类型。
 - **PR12 不写日志、不建客户端实例。** 请求耗时和请求计数都在 PR13；PR12 只提供 `complete` 和 `cancel`。这样 PR12 没有入口、没有 `AutoDroidApp` 改动，也不会因为没人调用而留下一个空转的单例。PR13 合并时在 `AutoDroidApp` 建一个客户端，并在停止路径调用 `cancel()`。
-- **`model` 与 `task` 有包级循环。** `model` 依赖 `task.StopReason`，`task` 又依赖 `model.DeepSeekClient` / `ToolCall`。Kotlin 允许同模块的包循环，当前 Plan 按这个方式落地；若实现时希望去掉循环，把 `ModelException` 的原因改成 `model` 自己的枚举，由 PR13 映射成 `ModelRejected` / `ModelTransport` / `ApiKeyMissing`，行为不变。
+- **`model` 与 `task` 的包级循环按现状接受。** `model` 依赖 `task.StopReason`，`task` 又依赖 `model.DeepSeekClient` / `ToolCall`。Kotlin 允许同模块的包循环，本 Plan 按这个方式实现。去掉循环需要 `model` 自己的原因枚举和 PR13 的映射，不在本 Plan 范围，行为不变。
 - **`ChatMessage` / `ToolCall` 的定义顺序和架构有一处不一致。** 架构 API 段说这两个类型的最小定义放在 PR7 / PR13 的 Coding Plan；PR7 的 Plan 没有定义，PR13 还没写，而 PR12 必须先有它们。本 Plan 在 PR12 定义，PR13 直接复用，不另建同名字段；这是类型落点，不改变字段和职责。
 - **`deepseek-flash` 和这套开关还没有在本机跑过。** spike 是唯一的前置证据；在它通过之前，PR12 不合并，也不把模型名或超时写进界面和注释之外的长期承诺。spike 的耗时不是 PR14 要求的工作日白天往返记录，PR14 仍要单独记录。
 - **Android 上的真实传输还没有在 PR12 的设备测试里跑。** PR12 的 spike 用 curl 和 JVM 的 `HttpURLConnection`；设备上只验证权限和启动，不把真实密钥放进设备或仪器测试。Android 的 `HttpURLConnection` 由 PR13 的第一条云端任务覆盖；如果那时发现 `disconnect()` 或超时行为和 JVM 不同，先记录，再决定是否调整传输实现。

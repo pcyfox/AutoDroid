@@ -210,7 +210,7 @@ object LocalData {
 
 每一步都继续执行，异常按该步失败处理；`OperationLog.delete()` 返回 `false` 时也按该步失败处理。最后返回是否全部成功。三个目录都按“先删目录里的内容，再删目录”处理；`secrets` 和 `skills` 里的文件、`logs` 里的 `ops.jsonl` 和 `ops.jsonl.tmp` 都要删掉。目录本来不存在算成功。删除范围只有这三个固定子目录，`files/` 本身和其他文件都不动。测试会放一个无关的 `files/other.txt`，删除后它仍然存在。
 
-PR12 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建密钥；PR7 必须使用 `LocalData.SKILLS_DIR` 创建说法文件。任何一处换了别名或目录，删除动作就会漏掉对应数据。
+PR12 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建密钥；PR7 必须使用 `LocalData.SKILLS_DIR` 创建说法文件。任何一处换了别名或目录，删除动作就会漏掉对应数据。PR16 的按键说话开关存在 `SharedPreferences`，不在三个固定目录里；PR16 在 `LocalDataEraser.eraseAll()` 里加一步清除 `speech`，恢复默认关闭，不改变 PR3 的目录范围。
 
 删除本机数据不卸载应用，不撤销 Magisk 授权，不改 Typeless，不禁用 Scene，不动证书桥和 Play Integrity Fork。删除动作也不清进程内的停止标志；停止标志是内存里的任务状态，不属于本机文件数据。
 

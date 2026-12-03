@@ -179,13 +179,13 @@ data class TaskProgress(val observations: Int, val actions: Int, val lastDumpMs:
 | 「网络和互联网」 | `text` 或 `contentDescription` 逐字相等，取文档顺序里第一个自身或某个祖先 `clickable` 的节点；不看 resource-id | 设置首页 dump 里逐字确认这段文字；确认点它能进网络和互联网页 |
 | 「互联网」 | 同上 | 网络和互联网页 dump 里逐字确认；确认点它进 Internet 页 |
 | WLAN 标题 | `text` 逐字等于 `WLAN` | Internet 页 dump 里确认标题节点用的字段和文字 |
-| 开关 | `resourceId` 等于 `com.android.settings:id/switchWidget`，`class` 是 `android.widget.Switch`；`checked` 读它 | 2026-12-02 已确认 id、类名和 `checked` 可读，`clickable` 为假；实现时再核对一次 |
+| 开关 | `resourceId` 等于 `com.android.settings:id/switchWidget`，`class` 是 `android.widget.Switch`；`checked` 读它 | 2026-12-02 和 2026-12-03 两次确认 id、类名和 `checked` 可读，`clickable` 为假；实现时再核对一次 |
 | 开关行 | 开关节点的最近可点击祖先（`tap_node` 自己沿父编号找）；没有可点击祖先时，改用「启用 WLAN」文字节点的最近可点击祖先 | 关闭 WLAN 后点一次，确认 `checked` 从 false 变 true、结构指纹随之变化，然后恢复原状态 |
 
 - 动作落到执行器的两个入口：`open_settings` 走 `CommandExecutor.openSettings()`，`tap_node` 走 `CommandExecutor.tapNode(store, 编号)`。不经过工具网关，也没有 JSON 参数；编号来自 `nextStep` 收到的那份观察，和 `store` 里的当前观察是同一份。
 - 完成标准是架构写的三级导航加读到标题为 WLAN 的页面；不把「WLAN 已开」当完成条件，也不写 Wi-Fi 开关命令（`cmd wifi status` 只确认了能读）。
 - 不接受多条候选并存：设备验证先试开关节点的可点击祖先，不成立才换成「启用 WLAN」文字节点，最终只留一条。
-- 过程不用 `press_key`：打开设置走已验证命令，与当前前台应用无关；`press_key(home)`（`KEYCODE_HOME`）属于候选技能「回到桌面」，本 PR 不实现。若设备验证发现 `open_settings` 落在设置上次停留的子页，先换成带清栈参数的整行；仍不行才在第一步之前加 `press_key(home)`，那会把导航动作从三次变成四次，要同时改本节的步骤表和架构的任务时序，属于需要 Owner 确认的改动。
+- 过程不用 `press_key`：打开设置走已验证命令，与当前前台应用无关；`press_key(home)`（`KEYCODE_HOME`）属于候选技能「回到桌面」，本 PR 不实现。2026-12-03 已验证 `open_settings` 必须带 `--activity-clear-top`；PR6 的目录记录已经包含这个参数，过程直接消费。以后设置组件变化时按设备实际整行更新目录，不加 `press_key(home)`，也不改三次导航动作的时序。
 - 过程不用 `launch_app`：设置不在已验证应用清单里，打开设置走命令目录的 `open_settings`。
 
 ### 观察、安全闸与动作
@@ -411,7 +411,7 @@ app/src/androidTest/java/com/autodroid/assistant/
 | 选择器：设置首页 | 解锁后 dump 一次设置首页，只查 `text` / `contentDescription` / `resource-id` | 找到逐字「网络和互联网」，并确认它自身或祖先可点击 |
 | 选择器：网络和互联网页 | 进入后 dump，只查同样三项 | 找到逐字「互联网」，确认可点击 |
 | 选择器：Internet 页 | 进入后 dump，只查同样三项 | 有 `text` 逐字等于「WLAN」的标题节点；有 `com.android.settings:id/switchWidget`、`class` 为 `android.widget.Switch`、`checked` 可读的节点；记录它有没有可点击祖先，以及「启用 WLAN」文字节点是否存在 |
-| 打开设置命令 | 分别在桌面、Internet 页、本应用前台执行 `open_settings` 的整行 | 都落在设置首页；记录实际整行。若落在上次的子页，改带清栈参数的整行后重试，并把结论写进执行记录 |
+| 打开设置命令 | 分别在桌面、Internet 页、本应用前台执行 `open_settings` 的整行 | 都落在设置首页；记录实际整行。落不到首页就按失败记录，不改回无清栈参数的整行 |
 | 开关行 | 关闭 WLAN 后点一次开关行，再 dump | `checked` 从 false 变 true，结构指纹跟着变；恢复原状态 |
 | 真实过程 | 任务页按「运行 WLAN 过程」，等终态（验证时 WLAN 先开着） | 终态 `Completed`；`files/logs/ops.jsonl` 有 4 次观察、3 次动作和一行 `ok` 终态；`files/skills/verified_phrases.json` 有「打开 WLAN」 |
 | 说法复用 | 回到任务页，列表里出现「打开 WLAN」，按它再跑一次 | 走说法匹配，结果同样是 `Completed`；文件里仍只有一条 |
@@ -453,17 +453,17 @@ adb -s <pixel-serial> shell am force-stop com.autodroid.assistant
 
 ## 风险与决策
 
-- **`TaskState` 一次定义十个值。** 架构 API 段就是这个枚举，PR13 只加转移不加成员；第一档只走八个，测试断言不会发布 `RequestingModel` 和 `ExecutingTool`。若 Owner 更愿意按生产者逐个加成员，删掉这两个值不影响本 PR 的行为，只影响 PR13 的合并顺序。
+- **`TaskState` 一次定义十个值。** 架构 API 段就是这个枚举，PR13 只加转移不加成员；第一档只走八个，测试断言不会发布 `RequestingModel` 和 `ExecutingTool`。按一次定义实现，不按生产者逐个加成员。
 - **终态保留到下一次 `start`。** 状态图里终态到 `[*]`，没有回到「空闲」的边；本 Plan 让终态一直显示到下一次任务开始，`start` 的接受条件是「`Idle` 或终态」，与架构「已有任务或正处于 `Stopping` 时立即拒绝」一致。这样任务页旋转后仍能看到上次的原因。
-- **`start` 返回可空，另加 `startProcedure`。** 架构的函数块写 `suspend fun start(request: TaskRequest): TaskTerminal`，但没说拒绝怎么表示；返回 null 表示「没有开始任务」，比造一个伪终态清楚。任务页的过程按钮需要一个不带句子的入口，而 `TaskRequest` 只有 `phrase` 一个字段；本 Plan 加 `startProcedure(name)`，不改 `TaskRequest`。这两处都是对架构函数块的补充，需 Owner 确认；若 Owner 更愿意给 `TaskRequest` 加一个 `procedure` 字段，只需要合并两个入口，其余设计不变。
-- **「预期文字不在当前观察」没有专门的停止原因。** 架构的停止原因表没有「找不到目标」这一项，本地技能一节只说「目标文字没出现……都停」。本 Plan 用 `ScreenUnclear`（「无法判断是哪一种界面」）统一承载选择器落空、目标不可点击和 bounds 为空，PR5 的安全闸是它的另一个生产者。需 Owner 确认；若 Owner 想区分，只能新增一个原因，那要同时改架构的停止原因表和状态图。
-- **`TrailingObservationFailed` 的两条限制。** 一是底层原因：架构要求同一条日志带上 `DumpFailed` 或 `CommandTimeout`，但 PR4 的 `DumpResult.Failed` 不区分超时和退出码，所以本 Plan 只写 `:DumpFailed`，是否让 PR4 带上原因由 Owner 定。二是哪一次算收尾：第一档没有 `done`，收尾就是点完开关行之后的那次确认读，过程用 `isConfirming()` 在读取之前声明它；开关本来就开着时，最后一次读既可能完成也可能点开关行，读之前无法判断，失败只能记 `DumpFailed`。两条路径都不会在没有成功读取的情况下完成，差别只在日志和界面里的原因名。需 Owner 确认这个口径。
+- **`start` 返回可空，另加 `startProcedure`。** 架构的函数块现在写 `suspend fun start(request: TaskRequest): TaskTerminal?` 和 `suspend fun startProcedure(name: String): TaskTerminal?`；返回 null 表示「没有开始任务」，比造一个伪终态清楚。任务页的过程按钮需要一个不带句子的入口，而 `TaskRequest` 只有 `phrase` 一个字段；`startProcedure(name)` 补这个入口，不改 `TaskRequest`。两处都已写进架构 API 段。
+- **「预期文字不在当前观察」归 `ScreenUnclear`。** 架构的停止原因表没有「找不到目标」这一项；本 Plan 用 `ScreenUnclear` 统一承载选择器落空、目标不可点击和 bounds 为空，PR5 的安全闸是它的另一个生产者。架构的 `ScreenUnclear` 行和本地技能段已写明这三类也归这条，不新增原因，也不改状态图。
+- **`TrailingObservationFailed` 的底层原因和收尾口径已定。** PR4 的 `DumpResult.Failed` 不区分超时和退出码，所以本 Plan 的收尾失败只写 `:DumpFailed`；架构已改成「能区分超时时带 `CommandTimeout`，当前 dump 失败统一记 `DumpFailed`」。哪一次算收尾：第一档没有 `done`，收尾就是点完开关行之后的那次确认读，过程用 `isConfirming()` 在读取之前声明它；开关本来就开着时，最后一次读既可能完成也可能点开关行，读之前无法判断，失败只能记 `DumpFailed`。两条路径都不会在没有成功读取的情况下完成。
 - **本 PR 生产 `ApiKeyMissing`。** 架构步骤 5 现在区分：密钥未保存时任务可以开始并按 `ApiKeyMissing` 停止；无障碍或通知栏停止不满足时入口不出现、不分配任务。本 PR 还没有密钥存储（PR11）和无障碍确认（PR8），所以未命中一律按 `ApiKeyMissing` 停，句子不上传、不发网络；PR11 接入密钥后把「恒为假」换成真实检查，这一条的原因名和转移不变。任务页只显示已验证说法，正常操作路径上不会出现未命中。
 - **打开设置的命令归 PR6 的目录。** 架构要求「打开设置走已验证的设置命令」，而 `launch_app` 明确不接收设置。PR6 的计划已把 `open_settings` 补进命令表和执行器；PR7 只消费，不新增命令字符串。若实现时 PR6 没有这条，先补 PR6，不在 PR7 里另建第二份目录。
-- **`open_settings` 可能落在设置上次的子页。** 设置是单任务应用，`am start -a android.settings.SETTINGS` 可能只把已有的子页提到前台，过程随后找不到「网络和互联网」，按 `ScreenUnclear` 停止。设备验证覆盖「从 Internet 页执行」这一种；带清栈参数的整行是首选兜底，加 `press_key(home)` 会把导航动作从三次变成四次，需要改架构的任务时序，本 PR 不默认采用。
+- **`open_settings` 必须带清栈参数。** 2026-12-03 验证：`am start -W -a android.settings.SETTINGS` 从已有设置任务回到的是上次的 `SubSettings` 子页；加 `--activity-clear-top` 后从桌面和子页都落到 `SettingsHomepageActivity`。PR6 的目录记录已经带这个参数，PR7 直接消费；若以后设置组件变化，按设备实际整行更新目录。加 `press_key(home)` 会把导航动作从三次变成四次，需要改架构的任务时序，本 PR 不采用。
 - **`open_settings` 算一次动作。** 架构的动作清单只列六个工具，但同一条时序又说「三次导航动作是一次起始预检加三次动作后观察」，打开设置必须是其中一次动作，否则观察次数对不上。25 的上限离第一档的 4 次动作很远，这个口径不改变行为。
 - **停止日志换了一个写者。** PR3 的 `StopController.request` 会写一行 `task: 0` 的停止行。任务出现后这行会和任务的终态行重复，所以本 PR 把唯一的终态行交给 `TaskEngine`，`StopController` 退回纯标志；PR3 的 `StopControllerTest` 跟着改断言。这是对 PR3 已实现行为的有意替换，行为差异只在停止行带上了真实任务序号。
-- **说法文件两种说法。** 架构「本地技能」写「初始为空数组」，数据模型给的是 `{"phrases":[...]}` 对象。本 Plan 按对象格式，缺文件等于空列表；如果 Owner 要的是顶层数组，只需要改 `VerifiedPhrases` 的读写，匹配和写入时机不变。
+- **说法文件是对象格式。** 架构「本地技能」已写明顶层对象只有一个 `phrases` 数组，数据模型也是 `{"phrases":[...]}`；本 Plan 按对象格式，缺文件等于空列表。匹配和写入时机不变。
 - **说法文件坏了不修。** 坏文件当成空表，不删除、不覆盖，任务页显示「还没有已验证说法。」。这样不会悄悄丢掉使用者的记录；「删除本机数据」仍是唯一的删除入口。
 - **任务序号不跨进程唯一。** 进程重启后重新从 1 开始，日志里可能出现两个 `task: 1`。第一档没有跨进程的任务表，加持久化序号只会多一个文件和一次写失败处理；PR3 的 `task: 0` 行已经是同样的口径。
 - **旋转和进程回收的边界。** 旋转、退到后台不取消任务，是 R14 的要求；进程被系统回收时没有终态也没有终态行，重新打开后任务页显示「空闲」。这是第一档接受的边界，不为此加前台服务或恢复机制。

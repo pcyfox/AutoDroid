@@ -17,7 +17,7 @@ PR4 到 PR10 目前只有 Tech Plan，代码还没进仓库。PR11 按架构依�
 - 运行中的任务直接解密，不弹生物识别或设备凭证。
 - 检查清单只看密文文件是否存在，不发网络请求。
 - `删除本机数据` 删除密钥文件和 Keystore 别名。
-- 已验证应用清单由 PR6 定义并验证 1–3 个应用，写进安装包内的只读清单；新增应用要在这台手机上验证后发一版 APK。PR11 只显示清单，不增加包名。
+- 已验证应用清单由 PR6 定义并验证两个应用（时钟和 AutoDroid），写进安装包内的只读清单；新增应用要在这台手机上验证后发一版 APK。PR11 只显示清单，不增加包名。
 
 2026-12-03 已确认的设备事实：Pixel 8（shiba，`38291FDJH00BSK`），系统 `CP3A.261005.005`，Android 17 / SDK 37，SELinux `Enforcing`，Magisk 已给 `com.autodroid.assistant` 授权。应用私有目录里还没有 `files/secrets`。本机 Keystore 实际落在 StrongBox 还是 TEE 还没有测过，PR11 的设备测试记录 `KeyInfo.securityLevel`，没有落到 StrongBox 时按 TEE 记录，不把 Pixel 8 的硬件推断当成已验证结果。
 
@@ -212,9 +212,9 @@ class ApiKeyStore(
 
 ### 已验证应用行
 
-- 数据源是 PR6 的 `exec/VerifiedApps.kt`：安装包内的只读包名清单，初始 1–3 个应用（时钟 `com.google.android.deskclock` 和 AutoDroid 自己）。PR11 不复制这份清单，不把包名写进字符串资源，也不在界面里加编辑入口。
+- 数据源是 PR6 的 `exec/VerifiedApps.kt`：安装包内的只读包名清单，固定两个应用（时钟 `com.google.android.deskclock` 和 AutoDroid 自己）。PR11 不复制这份清单，不把包名写进字符串资源，也不在界面里加编辑入口。
 - 界面只显示数量，不显示包名或应用名。包名不是给使用者的名字；要在界面上显示「时钟」这类名字，需要 PR6 的清单同时保存显示名，那是修改 PR6 的清单结构，不在 PR11 里做。设置页的「已验证应用」只读行显示同一个数量。
-- 清单为空时按 R15 处理：助手仍可用，本地说法仍可执行，`launch_app` 没有目标，主界面显示固定说法。PR11 不用临时加包名的方式消除这个状态；PR6 合并前必须至少保留一个可用包，PR11 的验收会检查安装包里的清单是 1–3 个。
+- 清单为空时按 R15 处理：助手仍可用，本地说法仍可执行，`launch_app` 没有目标，主界面显示固定说法。PR11 不用临时加包名的方式消除这个状态；PR6 合并前必须至少保留一个可用包，PR11 的验收会检查安装包里的清单是时钟和 AutoDroid 两个。
 - 新增或删除一个应用，必须改 `VerifiedApps`、在这台手机上验证安装、启动和前台包、跑完 PR6 的设备测试，再发一版新 APK。清单没有运行时写入、没有界面编辑、没有扫描全部已安装应用，也没有 `QUERY_ALL_PACKAGES`。这条和命令目录的更新方式一致，也是 PR11 只读显示的原因。
 - PR14 的五条任务只引用这份清单，不临时加包名。PR11 不改变 `launch_app` 的执行逻辑，也不把设置加进清单；打开设置走 PR7 的 `open_settings` 命令。
 
@@ -329,7 +329,7 @@ app/src/androidTest/java/com/autodroid/assistant/
 ### 条件
 
 - Pixel 8（shiba）已连接，系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`。
-- PR3 已合并；PR6、PR7、PR8 已按各自 Plan 实现并合并，`VerifiedApps.packages` 有 1–3 个包，`SettingsActivity` 和 `StatusText` 的无障碍字段在位。
+- PR3 已合并；PR6、PR7、PR8 已按各自 Plan 实现并合并，`VerifiedApps.packages` 有两个包，`SettingsActivity` 和 `StatusText` 的无障碍字段在位。
 - Magisk 已给 `com.autodroid.assistant` 授权；`connectedDebugAndroidTest` 结束后应用会被卸载，重装后按当时 uid 重新授权。
 - JDK 17、SDK Platform 37.0、Gradle wrapper 9.3.1、AGP 9.1.1；debug APK，`run-as` 可读应用私有目录。
 - 设备没有已保存的真实密钥。仪器界面测试用 `Assume` 跳过已有密钥的状态，不清除使用者的真实密钥。
@@ -373,7 +373,7 @@ app/src/androidTest/java/com/autodroid/assistant/
 | 构建与单元测试 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；JVM 测试全部通过；只出现已有的 D8 API 37 警告 |
 | 依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 libsu、协程及其传递依赖；没有 `androidx.security:security-crypto`、AppCompat、Compose |
 | 清单 | `apkanalyzer manifest print`、`aapt2 dump permissions` | 仍然没有权限、service、receiver、provider；没有新增 Activity；`allowBackup=false`；没有 `INTERNET` |
-| 首次打开 | 重装并授权后打开应用 | 检查清单显示 `API 密钥 未保存` 和架构的固定说法；`已验证应用` 显示 1–3 个可用目标；root / SELinux / 无障碍行不回归 |
+| 首次打开 | 重装并授权后打开应用 | 检查清单显示 `API 密钥 未保存` 和架构的固定说法；`已验证应用` 显示两个可用目标；root / SELinux / 无障碍行不回归 |
 | 保存 | 设置 → API 密钥 → 输入假密钥 → 保存密钥 | 状态「密钥已保存。」；输入框清空；`files/secrets/api_key.bin` 存在；主界面密钥行变成 `已保存`，说明消失；没有网络请求 |
 | 文件内容 | `adb shell run-as com.autodroid.assistant ls -l files/secrets`、`cat files/secrets/api_key.bin` 拉到本机后用 `strings` / `grep -a` 找假密钥 | 只有 `api_key.bin`，没有 `.tmp`；文件是二进制，找不到假密钥的 ASCII；文件大小等于 2 + IV 长度 + 明文长度 + 16 |
 | 明文不进日志 | 保存前后各看一次 `files/logs/ops.jsonl`，并在 logcat 里搜假密钥 | `ops.jsonl` 没有新增密钥相关行；logcat 找不到假密钥或异常 message |
@@ -387,7 +387,7 @@ app/src/androidTest/java/com/autodroid/assistant/
 | StrongBox / TEE | `AndroidKeystoreKeyProtectorTest` 读 `KeyInfo.securityLevel` | 记录实际值；Pixel 8 上优先 `STRONGBOX`，不可用时 `TRUSTED_ENVIRONMENT`；两种都不改变文件格式和行为 |
 | 不弹生物识别 | 读 `KeyInfo.isUserAuthenticationRequired`；保存后在锁屏状态下跑一次 `load`（仪器测试能跑就记录，不能跑就记录限制） | 属性为 false；`load` 不出现生物识别、PIN 或设备凭证提示；锁屏被安全策略拒绝时不影响密钥本身 |
 | 无网络 | `aapt2 dump permissions`；在生产代码里搜 `DeepSeek`、`http`、`INTERNET` | 没有 `INTERNET` 权限；生产代码没有 URL、HTTP 客户端或 DeepSeek 字符串 |
-| 已验证应用 | 读 `VerifiedApps.packages`；检查主界面和设置页 | 1–3 个包；界面只显示数量；没有添加包名的按钮或输入框；清单为空的分支由 `StatusTextsTest` 覆盖 |
+| 已验证应用 | 读 `VerifiedApps.packages`；检查主界面和设置页 | 两个包；界面只显示数量；没有添加包名的按钮或输入框；清单为空的分支由 `StatusTextsTest` 覆盖 |
 | 云端入口 | 打开任务页和设置页 | 没有云端按钮、没有「测试密钥」；密钥已保存也不会出现新入口 |
 | 回归 | 主界面、日志页、设置页的查看 / 清空 / 停止 / 删除 | PR2 的 root / SELinux、PR3 的日志和删除、PR7 的任务入口、PR8 的无障碍行都正常；删除数据仍只删固定目录 |
 
@@ -429,7 +429,7 @@ adb -s <pixel-serial> logcat -d | grep "sk-test-not-a-real-key"
 - **Java 字符串不能可靠清零。** 输入框的内容转成 String 后交给 `save`，字节数组会清零，String 由 GC 管理。应用不把它存进字段、不写日志 / 文件 / 界面，调用结束就不再引用。这是 JVM 的限制，不为此自造字符数组池或加密字符串类型。
 - **保存不确认覆盖，清除要确认。** 保存是使用者的明确动作，旧密钥被原子替换；清除会删掉唯一一份密钥，用和清空日志、删除数据一致的确认框。保存失败时旧密钥仍在，界面显示「保存未完成。」，不假装成功。
 - **已验证应用只显示数量，不显示应用名。** PR6 的 `VerifiedApps` 只有包名；显示「时钟」这类名字需要 PR6 同时保存显示名，属于修改 PR6 的清单结构。数量已经能回答「有没有可用目标」，空列表的固定说法按架构显示。若 Owner 要求显示名字，在 PR6 的清单里加 `displayName`，PR11 只渲染，不在界面里硬编码名字。
-- **R15 由 PR6 兜底，PR11 只显示。** 清单为空时助手仍可用，`launch_app` 没有目标，主界面显示固定说法。PR11 不用临时加包名的方式消除这个状态；PR6 合并前必须至少保留一个可用包，PR11 的验收检查安装包里的清单是 1–3 个。
+- **R15 由 PR6 兜底，PR11 只显示。** 清单为空时助手仍可用，`launch_app` 没有目标，主界面显示固定说法。PR11 不用临时加包名的方式消除这个状态；PR6 合并前必须至少保留一个可用包，PR11 的验收检查安装包里的清单是时钟和 AutoDroid 两个。
 - **新增应用必须发新 APK。** 清单是安装包内的只读表，没有运行时写入、界面编辑、扫描全部应用或 `QUERY_ALL_PACKAGES`。改清单、在本机验证安装 / 启动 / 前台包、跑设备测试、发版，和命令目录的更新方式一致。
 - **PR11 不生产 `ApiKeyMissing`，也不改任务引擎。** PR7 的未命中路径仍是它自己的占位；PR8 和 PR13 的计划现在都写 PR11 只提供 `ApiKeyStore.state` 这个唯一来源，由 PR13 接任务页入口、无障碍/通知栏条件（通知栏条件含 `POST_NOTIFICATIONS`）和 `ApiKeyMissing`。三处说法一致。
 - **`ApiKeyStore` 放在 `data`。** 它持有本机密钥文件和 Keystore 别名，不持有任务状态；`probe` 仍只做 root、SELinux、构建号和无障碍确认。不新建 `security` 包，避免模块表之外多一个包边界。

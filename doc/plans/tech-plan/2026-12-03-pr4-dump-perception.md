@@ -147,7 +147,7 @@ uiautomator dump <临时文件绝对路径>
 1. 如果这个构建的 dump 有 `editable` 属性，且值是 `true` 或 `false`，以它为准。
 2. 否则看 `class`：`android.widget.EditText`、`android.widget.AutoCompleteTextView`，或以 `EditText` 结尾的类名记为 true；其他类名为 false。
 
-这条只覆盖标准可编辑控件；WebView、自定义编辑器和只接收按键事件的输入框不承诺。`android.widget.AutoCompleteTextView` 覆盖系统设置搜索框这一类控件。该规则是架构没有写死的一项，需 Owner 确认，并在设备 dump 里核对 `class` 的实际写法。
+这条只覆盖标准可编辑控件；WebView、自定义编辑器和只接收按键事件的输入框不承诺。`android.widget.AutoCompleteTextView` 覆盖系统设置搜索框这一类控件。2026-12-03 已在设置搜索框核对 `class` 是 `android.widget.EditText`，本 Plan 按这条规则实现。
 
 ### 编号与父编号
 
@@ -341,10 +341,10 @@ PR4 不新增延迟目标。dump 的 2.4–3.5 秒来自架构的测量，单条
 ## 风险与决策
 
 - **dump 命令和文件可读性尚未在本机验证。** 架构只确认了 root 域能写应用缓存目录，没有确认应用随后能读到、删除这个文件。本 Plan 用「应用预创建空文件，root 覆盖同一 inode」让属主和标签属于应用；如果 dump 重建了 inode 或应用仍然读不到，按 `chmod`、`restorecon` 的顺序补命令。设备上核对 `ls -lZ` 和 `run-as`；两种兜底都不行就停，不用 `/sdcard` 或 stdout 绕过架构。这是本 PR 的主要未验证项。
-- **`editable` 在 dump 里没有对应属性。** 架构要求 `ScreenNode.editable`，但 uiautomator 的 `<node>` 目前只有 `class`，没有 `editable`。本 Plan 推荐「有 `editable` 属性就用它，否则按 `EditText` / `AutoCompleteTextView` / 以 `EditText` 结尾的类名判 true」，需 Owner 确认。影响是 PR10 的 `type_text` 只对标准可编辑控件工作；少报比多报安全，因为多报会让 `type_text` 去写一个不是标准输入框的节点，按 `InputChannelUnavailable` 或写入失败停止。
+- **`editable` 在 dump 里没有对应属性。** 架构要求 `ScreenNode.editable`，但 uiautomator 的 `<node>` 目前只有 `class`，没有 `editable`。2026-12-03 在设置搜索框验证：`class` 是 `android.widget.EditText`、`focused=true`、`text=test`。本 Plan 采用「有 `editable` 属性就用它，否则按 `EditText` / `AutoCompleteTextView` / 以 `EditText` 结尾的类名判 true」。WebView 和自定义编辑器不承诺；少报比多报安全，多报会让 `type_text` 去写一个不是标准输入框的节点，按 `InputChannelUnavailable` 或写入失败停止。
 - **`bounds: Bounds` 的落地类型已定。** 架构 API 段已从 `bounds: Rect` 改成 `bounds: Bounds`，采用本 Plan 在 `perception` 里的纯 Kotlin 值类型，原因是当前 JVM 单元测试不能构造 `android.graphics.Rect`，而解析器的编号、父编号、缺省和空壳都需要在 JVM 上测。解析器测试不再需要设备或 Robolectric；`android.graphics.Rect` 不再是候选。
 - **空壳判定的归属。** 架构的 PR4 条目提到空壳规则，「屏幕模型」和 API 段又写明空壳由安全闸按节点集合判断。本 Plan 把规则做成 `perception` 的纯函数 `isHollow`，PR5 的安全闸调用它并返回 `HollowDump`；`Observation` 不存结论，`DumpResult` 不设 `Hollow` 分支。这样只有一份判定，不会出现感知层说空壳、安全闸说可用的矛盾。
-- **`StopReason` 不在 PR4 增加。** PR3 的计划按 PR4–PR7 的生产者加入停止原因。PR4 的感知层不依赖 `task` 包，`DumpResult.Failed` 和 `isHollow` 留在 `perception`；`HollowDump` 由 PR5 的安全闸生产，`DumpFailed` 由 PR7 的任务映射生产。这样 `perception` 不依赖状态机，代价是枚举成员晚一个 PR 出现，行为不变。这条分层选择需 Owner 确认。
+- **`StopReason` 不在 PR4 增加。** PR3 的计划按 PR4–PR7 的生产者加入停止原因。PR4 的感知层不依赖 `task` 包，`DumpResult.Failed` 和 `isHollow` 留在 `perception`；`HollowDump` 由 PR5 的安全闸生产，`DumpFailed` 由 PR7 的任务映射生产。这样 `perception` 不依赖状态机，代价是枚举成员晚一个 PR 出现，行为不变。分层按这个选择实现。
 - **`ObservationStore` 放在 `perception`。** 架构把它和 `Observation` / `ScreenNode` 放在同一段 API 里；本 Plan 照此放在 `perception`，由 PR6 / PR7 在 `task` 调度器上单线程使用。如果实现时认为它属于 `task`，移动类不改变行为；PR4 不在 `AutoDroidApp` 里挂实例。
 - **DOM 的内存和解析时间没有单独测量。** dump 是 15–30 KB、约 112 个节点的量级，DOM 在这个规模下不是瓶颈；PR4 不设节点上限，`NodeLimit` 在 PR5 的安全闸。若以后遇到很长的列表页，先看实际文件大小和安全闸的节点上限，不预先在解析器里截断。
 - **不加 `--compressed`。** 这个选项没有被本机验证过，而且可能裁掉安全闸要看的节点。需要压缩时先在这台手机上对比压缩前后的节点集合，再另做决定。
