@@ -17,7 +17,7 @@
 
 ## 核心目标
 
-建一个可安装、可启动的 AutoDroid 空应用：包名 `com.autodroid.assistant`，`minSdk` 和 `targetSdk` 都是 37，`allowBackup=false`，桌面显示名 AutoDroid。装到 Pixel 8 后打开只显示应用名，不申请权限，也不含 root、无障碍、输入法、模型或后台服务代码。
+建一个可安装、可启动的 AutoDroid 空应用：包名 `com.autodroid.assistant`，`minSdk` 和 `targetSdk` 都是 37，`allowBackup=false`，并用 `dataExtractionRules` 排除 D2D 迁移，桌面显示名 AutoDroid。装到 Pixel 8 后打开只显示应用名，不申请权限，也不含 root、无障碍、输入法、模型或后台服务代码。
 
 工程保持单一 `:app` 模块和固定的应用 id，后续 PR 直接在同一个工程里加代码，不改包名和 SDK 级别。
 
@@ -41,7 +41,8 @@ AutoDroid/
         ├── java/com/autodroid/assistant/ui/MainActivity.kt
         └── res/
             ├── layout/activity_main.xml
-            └── values/strings.xml
+            ├── values/strings.xml
+            └── xml/data_extraction_rules.xml
 ```
 
 PR1 手工创建这些文件，不用 Android Studio 的空项目模板。模板会带入 AppCompat、测试依赖和图标资源，超出这一 PR 的范围。
@@ -68,7 +69,9 @@ PR1 手工创建这些文件，不用 Android Studio 的空项目模板。模板
 
 - `namespace` 和 `applicationId` 都是 `com.autodroid.assistant`。前者是代码包名，后者是安装后的应用 id。
 - 应用名 `AutoDroid` 放在 `res/values/strings.xml`。
-- 应用清单的 `<application>` 设置 `android:allowBackup="false"`。
+- 应用清单的 `<application>` 设置 `android:allowBackup="false"` 和 `android:dataExtractionRules="@xml/data_extraction_rules"`。`allowBackup=false` 只关闭云备份；Android 12+ 的 D2D 迁移由 `dataExtractionRules` 的 `<device-transfer>` 控制。
+- `res/xml/data_extraction_rules.xml` 的 `<cloud-backup>` 和 `<device-transfer>` 都排除 `root`、`file`、`database`、`sharedpref`、`external` 五个域的 `path="."`。
+- PR1 固定 `allowBackup=false`；D2D 由 `dataExtractionRules` 的 `<device-transfer>` 排除。删除本机数据只删应用私有文件，不依赖备份开关。
 - 只有一个 `MainActivity`，`android:exported="true"`，带 `MAIN` / `LAUNCHER`，让桌面能启动它。
 - 清单里没有 `<uses-permission>`、`<service>`、`<receiver>`、`<provider>`、`<queries>`。PR1 不申请 `INTERNET`、麦克风、悬浮窗、前台服务、无障碍或输入法权限。这些权限在对应的后续 PR 加入。
 - 不写 `<uses-sdk>`；`minSdk` 和 `targetSdk` 由 Gradle 写进合并清单。
@@ -110,7 +113,7 @@ PR1 手工创建这些文件，不用 Android Studio 的空项目模板。模板
 
 5. `app/build.gradle.kts` 应用插件，设置 namespace、compileSdk 37.0、min/target 37、versionCode/versionName。不写 `dependencies` 块。
 
-6. 建清单、`MainActivity`、`activity_main.xml`、`strings.xml`。
+6. 建清单、`MainActivity`、`activity_main.xml`、`strings.xml`、`data_extraction_rules.xml`。
 
 7. 建 `.gitignore`，忽略 `.gradle/`、`build/`、`local.properties`、`.idea/`、`*.iml`、`.DS_Store`。`local.properties` 不提交；本机用已有的 `ANDROID_HOME` 找 SDK。
 
@@ -131,11 +134,12 @@ PR1 手工创建这些文件，不用 Android Studio 的空项目模板。模板
 
 ### 产物检查
 
-用 `aapt2 dump badging`、`aapt2 dump permissions` 和 `apkanalyzer manifest print` 检查 APK：
+用 `"$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging`、`"$ANDROID_HOME/build-tools/37.0.0/aapt2" dump permissions` 和 `"$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print` 检查 APK：
 
 - 包名 `com.autodroid.assistant`，应用名 `AutoDroid`。
-- `sdkVersion` 和 `targetSdkVersion` 都是 37。
+- `minSdkVersion` 和 `targetSdkVersion` 都是 37。
 - `allowBackup=false`。
+- `application` 带 `android:dataExtractionRules="@xml/data_extraction_rules"`；`"$ANDROID_HOME/build-tools/37.0.0/aapt2" dump resources app/build/outputs/apk/debug/app-debug.apk` 能找到 `xml/data_extraction_rules`，APK 里存在 `res/xml/data_extraction_rules.xml`。
 - 只有 `MainActivity` 一个组件，带 `MAIN` / `LAUNCHER`。
 - 没有 `uses-permission`、`service`、`receiver`、`provider`。
 - `./gradlew :app:dependencies` 里没有 libsu、AndroidX 或 Compose。
@@ -149,7 +153,7 @@ PR1 手工创建这些文件，不用 Android Studio 的空项目模板。模板
 
 ### 失败判定
 
-构建失败、安装失败、启动崩溃、应用名不对、min/target 不是 37、`allowBackup` 为 true、除 `MainActivity` 外出现任何组件或权限，PR1 都不算完成。
+构建失败、安装失败、启动崩溃、应用名不对、min/target 不是 37、`allowBackup` 为 true、清单缺 `dataExtractionRules` 或 APK 里没有 `res/xml/data_extraction_rules.xml`、除 `MainActivity` 外出现任何组件或权限，PR1 都不算完成。
 
 Pixel 8 不在时，只能完成构建和产物检查；安装与启动保持未验证，PR1 不算完成。
 
@@ -159,5 +163,6 @@ Pixel 8 不在时，只能完成构建和产物检查；安装与启动保持未
 - **AGP 9.1.1 首次构建需要联网下载。** Google Maven 和 Gradle 分发地址已确认可访问；下载失败就停，不用 `suppressUnsupportedCompileSdk` 绕过版本检查。
 - **AGP 9.1.1 与 Gradle 9.3.1 的组合还没有在本仓库跑过。** 以 `assembleDebug` 成功为准。若 9.1.1 在本机无法构建，改用支持 compileSdk 37.0 的更高 AGP 和它要求的 Gradle，记录实际版本后重新验证。
 - **Pixel 8 当前未连接。** 这是当前已知的阻塞验收条件。实现阶段可以先完成构建和产物检查，等设备接上后再做安装与启动。
+- **清单备份边界是已合并后的补丁。** PR1 的代码已提交（`14725e1`），原清单只有 `allowBackup=false`。本 Plan 按架构补 `dataExtractionRules` 和 `res/xml/data_extraction_rules.xml`，属于 PR1 合并后的清单边界修正；D2D 迁移未在本机实测，按 AOSP 默认行为验收。
 
 没有其他阻塞设计决定。AGP 和 Gradle 的最终版本由本机构建结果确认，PR1 不把它们写成长期版本承诺。

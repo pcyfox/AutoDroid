@@ -46,7 +46,7 @@ PR5 不新增运行时依赖、不申请权限、不加 Activity / service / rec
 3. 调用 `ObservationStore.replace(observation.withoutNotificationText())`。非锁屏原样存回，锁屏去掉通知标题和正文。
 4. 按 `verdict` 继续请求模型或进入停止。
 
-判定在前、去文字在存储之前，所以存储里不会出现带通知标题和正文的锁屏观察，`SafetyVerdict` 也不用带观察。这段顺序是 PR5 给 PR7 的接口约定，PR5 不实现它。
+判定在前、去文字在存储之前，所以存储里不会出现带通知标题和正文的锁屏观察，`SafetyVerdict` 也不用带观察。PR7 必须在处理 `Deny` 之前完成去文字和存储，`Deny` 路径不提前返回。这段顺序是 PR5 给 PR7 的接口约定，PR5 不实现它。
 
 ### 判定顺序
 
@@ -180,7 +180,7 @@ enum class StopReason(val isFailure: Boolean) {
 
 ### PR5 不包含
 
-- 任务引擎、`TaskState`、`TaskTerminal`，以及观察 27 次、动作 25 次、请求 25 次的预算。节点上限只在安全闸里，其它三个上限由 PR7 数。
+- 任务引擎、`TaskState`、`TaskTerminal`，以及观察 27 次、动作 24 次、请求 25 次的预算。节点上限只在安全闸里，其它三个上限由 PR7 数。
 - 工具网关、`tap_node`、`type_text`、命令目录、前台包读取。安全判定不点击。
 - dump、解析和 `ObservationStore` 的读写。PR4 的 `Observation` 是输入，PR5 不产生观察。
 - 模型客户端、通知栏停止、界面。PR5 不加按钮、不加任务页、不加字符串资源。
@@ -246,6 +246,8 @@ app/src/androidTest/java/com/autodroid/assistant/safety/
 
 ### JVM 测试
 
+表里的用例默认使用 `packageName = "com.android.settings"`；显式写其他包名的行（`bitpit.launcher`、混合包、前缀包）按表中值，不套默认。另把锁屏三条、通知栏 `scroller`、`row`、`通知栏优先` 六行标记为不依赖默认包名的例外，它们在包名步骤之前就已返回。
+
 | 分支 | 输入（合成节点） | 预期 |
 | --- | --- | --- |
 | 空壳·空列表 | `Observation(1L, emptyList())` | `Deny(HollowDump)` |
@@ -288,12 +290,12 @@ app/src/androidTest/java/com/autodroid/assistant/safety/
 | 场景 | 操作 | 预期 |
 | --- | --- | --- |
 | 锁屏 | 按电源键息屏，再按一次亮到锁屏，不解锁，运行 `./gradlew :app:connectedDebugAndroidTest` | `ScreenDumper.read()` 返回 `Success`；`assess` 返回 `Deny(SensitiveLockscreen)`；至少一个节点的 `resourceId` 含 `element:lockscreen`；锁屏上有 `android:id/title` 或 `android:id/text` 节点时，去文字后这两类节点数为 0；节点数和 `observationId` 记进执行记录 |
-| 通知栏 | 打开 AutoDroid，下拉通知栏，按 PR4「命令」段列出的 dump 命令（PR4 实现时在设备上确认整行）取一次 XML，只查 resource-id | 至少一个节点的 `resourceId` 含两个通知栏标记之一；由标记得到 `ScreenUnclear` 这条由 JVM 测试覆盖 |
+| 通知栏 | 打开 AutoDroid，下拉通知栏，按 PR4「命令」段列出的 dump 命令（PR4 实现时在设备上确认整行）取一次 XML；只执行 `grep -o 'resource-id="[^"]*"'`，不执行 PR4 的 `run-as head -c 200`，不 `cat` XML | 至少一个节点的 `resourceId` 含两个通知栏标记之一；由标记得到 `ScreenUnclear` 这条由 JVM 测试覆盖；确认后立即删除这份 XML |
 
 - 设备测试只断言编号、resource-id、节点数和判定结果。失败信息也只写这些，不打印 `text` 或 `contentDescription`，不把 XML 拷到仓库或贴进执行记录。
 - PR4 的 `ScreenDumper` 在 `finally` 删除 `cache/ui-dump.xml`。设备测试跑完用 `run-as` 确认缓存里没有残留 XML。
 - 锁屏下 instrumentation 能否启动还没有验证。如果测试进程起不来，改成先启动测试、人工按电源键锁屏后再让它 dump，或者用 root 的电源键命令；命令以设备上实际跑通的整行为准，记进执行记录，不写死在 Plan 里。
-- 通知栏那份 XML 只在本机 `grep` resource-id，确认两个标记后删除。通知正文不打印、不进测试数据、不进仓库。这一条是顺手核对，不参与 PR5 的完成判定。
+- 通知栏那份 XML 只用 `grep -o 'resource-id="[^"]*"'` 在本机看 resource-id，不执行 PR4 的 `run-as head -c 200`，不 `cat` XML；确认两个标记后立即删除。通知正文不打印、不进测试数据、不进仓库。这一条是顺手核对，不参与 PR5 的完成判定。
 
 ### 命令
 
@@ -323,7 +325,7 @@ JVM 测试任一失败、判定顺序和上表不一致、空壳或通知栏被�
 - **节点上限的数值。** 200 是架构给的数，边界是严格大于。本机最长列表页 112 个节点，留了约 1.8 倍余量；PR4 实现时的设备观察会给出真实节点数，如果已验证的界面超过 200，先调高再合并，不截断列表。调整数值不需要改判定顺序。
 - **密码和支付同屏。** 返回 `SensitivePassword`。架构的判定顺序已写明密码在前、支付在后；两者都是停止，不上传，差别只在界面和日志里的原因名。
 - **支付词的匹配范围。** 只扫 `text` 和 `contentDescription`，子串、忽略大小写，不扫 `resourceId` 和包名。帮助页里出现「支付」会误停，方向是安全的一侧；扫 resourceId 则会把内部命名当成支付界面。词表保持架构的最小十词，新增词要同步架构，避免出现第二份词表。
-- **锁屏去文字的调用点。** PR7 必须按「位置与调用顺序」在存储前调用 `withoutNotificationText()`。函数自己检查锁屏标记，非锁屏原样返回，所以调用可以无条件写在一处。即使 PR7 漏掉，判定仍然是 `Deny`，观察不上传、不写日志；去文字是防御纵深，不是唯一屏障。PR7 的验收要检查存储里没有 `android:id/title` 和 `android:id/text` 节点，这一条写进 PR7 的 Plan，不在本 PR 提前实现。
+- **锁屏去文字的调用点。** PR7 必须按「位置与调用顺序」在存储前调用 `withoutNotificationText()`。函数自己检查锁屏标记，非锁屏原样返回，所以调用可以无条件写在一处。即使 PR7 漏掉，判定仍然是 `Deny`，观察不上传、不写日志；去文字是防御纵深，不是唯一屏障。PR7 的验收检查存储里没有 `android:id/title` / `android:id/text` 节点，这一条写进 PR7 的 Plan，不在本 PR 提前实现。
 - **`element:lockscreen` 改名。** 只有全 SystemUI 的树会被第 4 步挡住；SystemUI 和应用节点混在一起、又没有锁屏 id 的树可能漏判。架构的处置是在新构建上先看到等价 id 再加，不猜名字。安全闸自己没有构建号检查，构建号由 PR6 的命令目录把关，PR7 在观察前已经过「检查设备」。
 - **`android:id/title` 和 `android:id/text` 是通用 id。** 去文字函数只在有锁屏标记的观察上删节点，普通界面的同名 id 不动；测试里有这条反例。通知正文如果换到别的 id，函数删不到，但锁屏观察不上传、不写日志，看到新 id 后再补。
 - **无界面、无日志。** PR5 的判定只在测试里可见，PR7 才把它接到任务页和终态。安全闸不依赖 `LogSink`，唯一输出是 `SafetyVerdict`，日志行由 PR7 写，只有枚举名。少一个可以泄漏文字的入口，也让 PR5 可以单独审查。

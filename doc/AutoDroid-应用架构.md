@@ -3,7 +3,7 @@
 - 作者：待定
 - 日期：2026-12-01
 - 最后更新：2026-12-03
-- 状态：实现中（PR1–PR3 已完成；PR2 的重新检查待补）
+- 状态：实现中（PR1–PR3 已完成；PR2 的重新检查待补；2026-12-03 已按评审核实修订 PR1–PR17 的跨 Plan 契约）
 - 读者：即将实现本产品的工程师
 - 产品名：AutoDroid
 - 应用 id：`com.autodroid.assistant`
@@ -406,7 +406,7 @@ stateDiagram-v2
 | `ScreenUnclear`             | 停止 | 无法判断是哪一种界面，或观察里出现通知栏节点。本地过程的选择器落空、目标不可点击和 bounds 为空也归这条。默认不上传                                                                                                   |
 | `NodeLimit`                 | 停止 | 一次观察的节点数超过上限。本机长列表页最长 112 个节点，上限实现时定在 200 附近，见待验证。超过则停止且不上传。不按可点击节点截断，避免支付文字留在闸门外面 |
 | `ObservationLimit`          | 停止 | 观察次数超过 27。计数规则见下面的计数段                                                                                                                    |
-| `ActionLimit`               | 停止 | 动作次数超过 25                                                                                                                                            |
+| `ActionLimit`               | 停止 | 动作次数超过 24。第 24 个动作允许，第 25 个动作在执行前停止                                                                                                 |
 | `RequestLimit`              | 停止 | 模型请求次数超过 25。每次 HTTPS 请求计数，非法参数回传也占一次                                                                                             |
 | `RepeatedFailure`           | 停止 | 同一工具、同一解析后的目标、同一种错误，第二次出现。有效编号用解析后的 bounds 作为目标键；编号不存在时用 `node:<id>`                                                                                                         |
 | `AppNotVerified`            | 停止 | 包名未安装或不在写死列表。第一次可把错误回给模型；同一目标再来一次则停                                                                                     |
@@ -416,7 +416,7 @@ stateDiagram-v2
 | `ArgumentOutOfRange`        | 停止 | 本地说法的 `{n}` 超出范围，或本地亮度说法在预检时读到自动亮度开启。不写设置，不调用模型                                                                    |
 | `TrailingObservationFailed` | 失败 | `done` 或过程结束时的再读失败。终态用这一条，同一条日志带底层的 `DumpFailed`；能区分超时时带 `CommandTimeout`，当前 dump 失败统一记 `DumpFailed`                 |
 
-观察计数包括：云端首轮观察、模型调用的 `get_screen`、会改界面的动作之后的复查、本地过程的每次读取。观察上限是 27，正好盖住首轮 1 次、25 个动作的复查和 `done` 的收尾读取；`done` 的收尾读取始终允许一次。动作计数包括：`tap_node`、`type_text`、`press_key`、`launch_app`、`set_brightness`、`set_volume`。参数错误没执行的调用不计动作。`done` 不计动作。请求计数包括每一次发往 `DeepSeekClient` 的 HTTPS 请求；模型返回非法参数后，错误文本回传一次也占一次请求预算。
+观察计数包括：云端首轮观察、模型调用的 `get_screen`、会改界面的动作之后的复查、本地过程的每次读取。观察上限是 27，盖住首轮 1 次、最多 24 个 UI 动作的复查、`done` 的收尾读取，再留 1 个余量给 `get_screen` 或额外观察；`get_screen` 占用余量时，可执行的动作数相应减少。`done` 的收尾读取始终允许一次。动作计数包括：`tap_node`、`type_text`、`press_key`、`launch_app`、`set_brightness`、`set_volume`。参数错误没执行的调用不计动作。`done` 不计动作。请求计数包括每一次发往 `DeepSeekClient` 的 HTTPS 请求；模型返回非法参数后，错误文本回传一次也占一次请求预算。25 次请求里最后一轮留给 `done`，所以正常完成最多 24 个动作；`ActionLimit` 是第 25 个动作的防御性停止，`RequestLimit` 是第 26 次请求的停止。
 
 同一失败的定义：工具名、解析后的目标（编号对应的 bounds，或同一个按键、同一个已验证包名、同一个亮度或音量设定）、错误类别三者相同。模型改写说法不算新的尝试。
 
@@ -426,7 +426,7 @@ stateDiagram-v2
 
 编号是感知层在这一次观察里从 1 起分配的整数。它不是 resource-id，也不跨观察稳定。模型只能把编号交回 `tap_node`。0 和负数非法。
 
-下一次成功的观察替换内存中的当前观察。替换发生在：模型调用 `get_screen`、动作后复查、本地过程的下一步读取、`done` 的收尾读取。替换后，旧编号的 `tap_node` 不执行。
+下一次成功的观察替换内存中的当前观察。替换发生在：模型调用 `get_screen`、动作后复查、本地过程的下一步读取、`done` 的收尾读取。替换后，旧编号的 `tap_node` 和 `type_text` 不执行。`ObservationStore` 暴露当前观察 id；执行器把这次工具调用期望的观察 id 与当前 id 比较，不一致按 `NodeIdExpired` 处理，不解析节点、不读前台包、不注入。只比较节点编号是否存在于新观察，挡不住新观察里恰好复用同号节点的情况，所以必须有这条代次检查。
 
 dump 解析完变成观察；以后可选的无障碍快照也填同一个 `ScreenNode` 结构。dump 的临时 XML 在解析的 `finally` 里删除，路径在应用缓存目录，不写 `/sdcard`。评估里写到 `/sdcard/ui.xml` 的文件权限是 660，仍然不能留在共享存储。进程启动时清理上一次残留的 dump 临时文件，覆盖 shell 在 dump 中途被关闭、解析器没有机会进入 `finally` 的情况。
 
@@ -443,7 +443,7 @@ dump 解析完变成观察；以后可选的无障碍快照也填同一个 `Scre
 
 锁屏观察在分类之后、做任何别的使用之前，去掉通知标题和正文。评估里锁屏树含 `notification_stack_scroller`、`expandableNotificationRow`、`android:id/title`、`android:id/text`。只在已判为锁屏的观察上删除这些标题和正文节点。`android:id/title` 和 `android:id/text` 在普通界面上是通用 id，未判锁屏时不删。删完的观察仍然不发给模型，任务进入停止。这些文字不进日志。去掉这些节点是安全不变量：分类之后的观察不得仍带通知标题和正文。消费者是安全闸，用来挡住误上传和误入日志。没有另一个功能来读这份删过的观察。
 
-界面无变化比较的是结构指纹：包名、resource-id、bounds、是否可点击、`checked`、`selected`、`enabled`。不比较 text 和 content-desc 的哈希，因此桌面时钟、计时器、电量百分比不会让一屏没变化的界面看起来变了。`type_text` 的复查仍然产生新观察并刷新 text，但不参与这个比较。一次 dump 可能没有状态栏，指纹只比较这一次实际采到的节点。时钟排除列表删除；`RepeatedFailure` 仍是同一目标点第二次就停的后盾。
+界面无变化比较的是结构指纹：包名、resource-id、bounds、是否可点击、`checked`、`selected`、`enabled`。不比较 text 和 content-desc 的哈希，因此桌面时钟、计时器、电量百分比不会让一屏没变化的界面看起来变了。动作结果用 `changesScreen` 和 `compareFingerprint` 两个标志表达：`tap_node`、`press_key`、`launch_app` 两个都为真；`type_text` 的 `changesScreen` 为真、`compareFingerprint` 为假。`type_text` 的复查仍然产生新观察并刷新 text，不参与指纹比较，也不产生 `NoScreenChange`；复查成功后无条件替换当前观察，旧编号作废，tool 消息使用新的 `screenText`。一次 dump 可能没有状态栏，指纹只比较这一次实际采到的节点。时钟排除列表删除；`RepeatedFailure` 仍是同一目标点第二次就停的后盾。
 
 `tap_node` 和 `type_text` 的目标规则在工具一节。观察里保留父编号，供本地找可点击祖先。父编号不放进模型载荷。模型不提交坐标。
 
@@ -456,8 +456,8 @@ dump 解析完变成观察；以后可选的无障碍快照也填同一个 `Scre
 | 工具             | 参数                               | 行为                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ---------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_screen`     | 无                                 | 新观察。安全闸使用全部可见节点。节点数不超过待验证里写死的上限时，交给模型的是同一份列表，包含不可点击的文字节点。每项有编号、text、content-desc、resource-id、clickable、editable、focused、checked、enabled。bounds 只留在本地用于点击，不放进模型载荷。不返回原始 XML，不返回父编号，不返回 password 位。超过上限则 `NodeLimit`，停止且不上传，不按可点击节点截断。已判锁屏则去掉通知标题和正文，任务停止，这份观察不作为工具结果发给模型 |
-| `tap_node`       | 编号                               | 编号必须属于当前观察。可点击：点该节点 bounds 中心。不可点击：沿父编号找最近的可点击祖先，点它的 bounds 中心。点击前用已验证的前台包读取命令核对；读不到，或前台包与目标节点的 `packageName` 不一致，就不点，回错一次，按 `NodeIdExpired` 处理。没有可点击祖先，或目标 bounds 为空：错误文本回传一次，不点击。不接受坐标参数                                                                                                                 |
-| `type_text`      | 编号和字符串                       | 编号必须是当前观察里 `editable` 为真的节点。执行器按该节点的 resource-id、bounds 和 text 在无障碍树里找回同一个节点，做 `ACTION_SET_TEXT`；找不到则停止 `InputChannelUnavailable`。空字符串表示清空。不按焦点猜另一个框，不走 `input text`                                                                                                                                                                                                   |
+| `tap_node`       | 编号                               | 编号必须属于当前观察，工具调用同时携带产生它的观察 id。可点击：点该节点 bounds 中心。不可点击：沿父编号找最近的可点击祖先，点它的 bounds 中心。点击前先比较观察 id，不一致按编号过期处理；再用已验证的前台包读取命令核对，读不到或前台包与目标节点的 `packageName` 不一致，就不点，回错一次，按 `NodeIdExpired` 处理。没有可点击祖先，或目标 bounds 为空：错误文本回传一次，不点击。不接受坐标参数                                                                                                                 |
+| `type_text`      | 编号和字符串                       | 编号必须是当前观察里 `editable` 为真的节点，工具调用同时携带产生它的观察 id。执行器先比较观察 id，不一致按编号过期处理；再按该节点的 resource-id、bounds 和 text 在无障碍树里找回同一个节点，做 `ACTION_SET_TEXT`；找不到则停止 `InputChannelUnavailable`。空字符串表示清空。不按焦点猜另一个框，不走 `input text`                                                                                                                                                                                                   |
 | `press_key`      | `home`、`back`、`recents`、`enter` | 对应 `KEYCODE_HOME`、`KEYCODE_BACK`、`KEYCODE_APP_SWITCH`、`KEYCODE_ENTER`。其他键拒绝                                                                                                                                                                                                                                                                                                                                                       |
 | `launch_app`     | 包名                               | 已安装，且在写死的已验证列表。列表当前是时钟 `com.google.android.deskclock` 和本机演示应用 `com.autodroid.assistant`。不扫描全部已安装应用，不申请 `QUERY_ALL_PACKAGES`                                                                                                                                                                                                                                                                                                              |
 | `set_brightness` | 整数                               | 固定 0–100。写入前读 `settings get system screen_brightness_mode`；为 `1` 表示自动亮度开启，不写，返回错误，不关闭自动亮度。这是一次工具错误，不单设停止原因。同一错误第二次按 `RepeatedFailure`                                                                                                                                                                                                                                             |
@@ -595,7 +595,7 @@ WLAN 过程的步骤是打开设置、进入网络和互联网、进入互联网
 | 已验证应用     | 第一档       | 只读。不能在界面里随意加包名                                                            |
 | API 密钥       | 第二档       | 保存和清除。保存后不明文回显，只显示已保存或未保存                                      |
 | 悬浮窗状态     | 第三档       | 只读，反映 `appops` 是否已允许。应用内不引导去伪装权限                                  |
-| 按键说话和朗读 | 第三档       | 使用系统识别和系统 TTS。默认关闭；打开时申请麦克风和通知权限，关闭后不申请麦克风前台服务          |
+| 按键说话和朗读 | 第三档       | 使用系统识别和系统 TTS。默认关闭；打开时申请麦克风权限，通知权限由第二档任务页首次请求，语音设置只读状态，关闭后不申请麦克风前台服务 |
 
 没有：隐藏 root、切换 SELinux、替换默认输入法、模型下拉框、步数滑杆、分辨率、刷新率、定时开关机。
 
@@ -616,6 +616,8 @@ WLAN 过程的步骤是打开设置、进入网络和互联网、进入互联网
 | 当前观察、对话、`reasoning_content` | 仅任务内存                                                                      | 任务终态即丢           | 不落盘                                                                             |
 | dump XML                            | 缓存目录临时文件                                                                | 解析期间               | `finally` 删除。失败路径也删除                                                     |
 | 截图                                | 不采集                                                                          | —                      | —                                                                                  |
+
+`android:allowBackup="false"` 只关闭云备份。Android 12+、targetSdk 31+ 的 D2D 迁移由 `android:dataExtractionRules` 控制；清单必须指向 `res/xml/data_extraction_rules.xml`，并在 `<cloud-backup>` 和 `<device-transfer>` 两个段里都排除 `root`、`file`、`database`、`sharedpref`、`external` 五个域。没有 `<device-transfer>` 排除项时，系统按默认规则迁移全部应用私有文件，`allowBackup=false` 挡不住。这个规则覆盖密钥、日志、已验证说法、无障碍确认结果和按键说话开关；删除本机数据只删应用私有文件，不依赖这个开关。
 
 已验证应用清单由 PR 6 定义并验证两个应用：时钟 `com.google.android.deskclock` 和本机演示应用 `com.autodroid.assistant`，写进安装包内的只读清单。新增应用要在这台手机上验证后发一版 APK，和命令目录的更新方式一致。打开设置走已验证的设置命令，不算 `launch_app` 的目标，不混进这份清单。
 
@@ -653,7 +655,7 @@ WLAN 过程的步骤是打开设置、进入网络和互联网、进入互联网
 | 第二档 | 任务跑起来就前台服务，通知上有停止。没有这个通知，不开始无人值守的云端多步。这是对初步设计 §9 的有意替换：第二档不画悬浮窗。离开 Activity 不等于任务继续乱点 |
 | 第三档 | 悬浮球是 §9 里的悬浮按钮，用来触发和紧急停止。不做音量加电源                                                                                                 |
 
-前台服务在时限内调用 `startForeground`。麦克风类型只在第三档按下说话的那一段使用，系统会显示麦克风指示。不做无提示监听。任务前台服务本身不带麦克风类型。任务通知的候选类型是 `specialUse`：清单声明 `android:foregroundServiceType="specialUse"`、权限 `FOREGROUND_SERVICE_SPECIAL_USE`，并用 `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 说明这是带停止按钮的任务通知。`shortService` 大约只有 3 分钟，盖不住一次任务。第三档麦克风段另加 `microphone` 和 `FOREGROUND_SERVICE_MICROPHONE`。在这台手机上 `startForeground` 成功后把类型固定，不做成运行时切换。启动失败则该档不算完成。第三档悬浮球开启时复用这个任务前台服务保持进程：任务结束后服务不停止，通知回到空闲；仍用 `specialUse` 和 `stopWithTask=false`，不新增第二个常驻服务。PR17 只负责开机拉起这个服务。
+前台服务在时限内调用 `startForeground`。麦克风类型只在第三档按下说话的那一段使用，系统会显示麦克风指示。不做无提示监听。任务前台服务本身不带麦克风类型。麦克风前台服务只在应用有可见 Activity 时启动：第三档从悬浮球面板的语音行打开一个最小 `SpeechActivity`，由这个 Activity 提供按住说话控件并启动麦克风前台服务；`SYSTEM_ALERT_WINDOW` 只用于悬浮窗，不满足 Android 14+ 的 while-in-use 规则。任务通知的候选类型是 `specialUse`：清单声明 `android:foregroundServiceType="specialUse"`、权限 `FOREGROUND_SERVICE_SPECIAL_USE`，并用 `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 说明这是带停止按钮的任务通知。`shortService` 大约只有 3 分钟，盖不住一次任务。第三档麦克风段另加 `microphone` 和 `FOREGROUND_SERVICE_MICROPHONE`。在这台手机上 `startForeground` 成功后把类型固定，不做成运行时切换。启动失败则该档不算完成。第三档悬浮球开启时复用这个任务前台服务保持进程：任务结束后服务不停止，通知回到空闲；仍用 `specialUse` 和 `stopWithTask=false`，不新增第二个常驻服务。PR17 只负责开机拉起这个服务。
 
 ---
 
@@ -713,10 +715,11 @@ data class ShellResult(
 
 class RootShell {
     suspend fun exec(command: String, timeoutSec: Int = 15): ShellResult
+    suspend fun close()
 }
 ```
 
-`RootShell` 是进程内唯一对象。`exec` 在 `root` 调度器上串行。实现用 `Job.enqueue()` 返回的 `Future.get(timeoutSec)` 做限时等待。不用没有时限的 `Job.exec()`，也不把 `Job.submit()` 当成超时。到期后调用 `Shell.close()`，返回 `timedOut=true`、`cancelled=false`。使用者停止已经由专用 IO 线程关过 shell 时，这次 `exec` 返回 `cancelled=true`、`timedOut=false`。两个标志不会同时为真。stdout 和 stderr 只留在这次调用的内存里供解析，两者都不写入操作日志。
+`RootShell` 是进程内唯一对象。`exec` 在 `root` 调度器上串行。实现用 `Job.enqueue()` 返回的 `Future.get(timeoutSec)` 做限时等待。不用没有时限的 `Job.exec()`，也不把 `Job.submit()` 当成超时。到期后调用 `Shell.close()`，返回 `timedOut=true`、`cancelled=false`。使用者停止已经由专用 IO 线程关过 shell 时，这次 `exec` 返回 `cancelled=true`、`timedOut=false`。两个标志不会同时为真。stdout 和 stderr 只留在这次调用的内存里供解析，两者都不写入操作日志。`close()` 在专用的单线程关闭调度器上调用 `Shell.close()`，不排在 `root` 调度器后面；停止路径和「重新检查设备」都用专用关闭线程，实现可以共用一个调度器，关键是关闭不排在正在等待的命令后面。
 
 ```kotlin
 Shell.setDefaultBuilder(
@@ -793,10 +796,11 @@ data class ScreenNode(
 class ObservationStore {
     fun replace(next: Observation)
     fun node(id: Int): ScreenNode?
+    fun currentObservationId(): Long?
 }
 ```
 
-`node` 找不到就返回 null。网关把 null 当成编号过期，不计算中心点。空壳由安全闸按节点集合判断，`Observation` 不再存一个可以和安全闸结论矛盾的 `usable` 字段；bounds 已经是屏幕坐标，不再存 `displaySize`。`Bounds` 是 `perception` 的纯 Kotlin 不可变值类型，字段是 `left`、`top`、`right`、`bottom`，另有 `width`、`height`、`centerX`、`centerY`、`isEmpty` 和 `EMPTY`；它用于 JVM 解析测试，不是 `android.graphics.Rect`。
+`node` 找不到就返回 null。网关把 null 当成编号过期，不计算中心点。`currentObservationId` 返回当前观察的 id，没有当前观察时返回 null；`tap_node` 和 `type_text` 的执行器在解析编号前先比较这个 id 和工具调用携带的期望 id，不一致按 `NodeIdExpired` 处理。空壳由安全闸按节点集合判断，`Observation` 不再存一个可以和安全闸结论矛盾的 `usable` 字段；bounds 已经是屏幕坐标，不再存 `displaySize`。`Bounds` 是 `perception` 的纯 Kotlin 不可变值类型，字段是 `left`、`top`、`right`、`bottom`，另有 `width`、`height`、`centerX`、`centerY`、`isEmpty` 和 `EMPTY`；它用于 JVM 解析测试，不是 `android.graphics.Rect`。
 
 ```kotlin
 class SafetyGate {
@@ -813,7 +817,7 @@ sealed class SafetyVerdict {
 
 ```kotlin
 class ToolGateway {
-    suspend fun execute(call: ToolCall, store: ObservationStore): ToolOutcome
+    suspend fun execute(call: ToolCall, store: ObservationStore, expectedObservationId: Long): ToolOutcome
 }
 
 class DeepSeekClient {
@@ -824,7 +828,7 @@ class DeepSeekClient {
 
 `DeepSeekClient` 只请求 `https://api.deepseek.com/v1/chat/completions`。传输可以用平台 `HttpURLConnection`，不引入 `openai-client`。连接超时 15 秒，读取超时 60 秒。读超时是失败阈值，到点 `ModelTransport`，不重试。`cancel()` 由停止路径调用，取消当前连接，让任务不必等满 60 秒。`ChatMessage.reasoningContent` 按 API 返回原样保留，缺失时是 null，序列化时省略，不在本地补一个 `null` 字段。`complete` 若收到的 `tool_calls` 不是恰好一个，返回给编排器去停，自己不再发第二次。`ToolCall.argumentsJson` 是字符串，网关用 `JSONObject` 解析，缺少的字段是错误而不是默认值。
 
-`ToolOutcome`、`ChatMessage`、`ToolCall`、`StopReason` 的最小定义放在 PR 7 / PR 13 的 Coding Plan；本文只约定它们在这几个接口里的职责。`ScreenNode` 是 PR 4 的直接依据，字段在这一节补齐。
+`ToolOutcome`、`ChatMessage`、`ToolCall`、`StopReason` 的最小定义放在 PR 7 / PR 13 的 Coding Plan；本文只约定它们在这几个接口里的职责。`ScreenNode` 是 PR 4 的直接依据，字段在这一节补齐。`CommandExecutor.tapNode` 和 `TypeTextExecutor.typeText` 都接收 `expectedObservationId`，并在解析节点前比较 `ObservationStore.currentObservationId()`；`get_screen` 不需要这个参数。引擎在生成 `screenText` 时记下当时的观察 id，模型下一轮调用工具时把同一个 id 交给网关。
 
 命令目录是代码里的只读表，不是下载配置：
 
@@ -882,7 +886,7 @@ data class VerifiedCommand(
 
 密钥文件是密文，没有明文备份字段。Keystore 密钥算法用 Android Keystore 的 AES-256-GCM，优先 StrongBox，没有则用 TEE。创建时 `setUserAuthenticationRequired(false)`。不调用 `setUnlockedDeviceRequired(true)`。不用 `security-crypto` 的 EncryptedSharedPreferences。运行中的任务直接解密，不弹生物识别或设备凭证。检查清单只看密文文件是否存在。
 
-清单里 `minSdk` 和 `targetSdk` 都是 37。这是单设备产品，不为旧系统做命令兼容层。`<queries>` 列出已经写进已验证应用清单的包名，另加 `android.speech.RecognitionService` 和 `android.intent.action.TTS_SERVICE` 两条 intent 查询，用来发现系统识别服务和 TTS 引擎，不枚举安装包。权限只包括实现各档所必需的：网络、`FOREGROUND_SERVICE`、无障碍。第二档任务通知另加 `FOREGROUND_SERVICE_SPECIAL_USE` 和 `POST_NOTIFICATIONS`；第三档另加麦克风、`FOREGROUND_SERVICE_MICROPHONE`、悬浮窗。`POST_NOTIFICATIONS` 在第二档云端入口或第三档语音设置打开时申请，未授予时对应入口不出现。不申请短信、通话记录、联系人、安装包权限。
+清单里 `minSdk` 和 `targetSdk` 都是 37。这是单设备产品，不为旧系统做命令兼容层。`<queries>` 列出已经写进已验证应用清单的包名，另加 `android.speech.RecognitionService` 和 `android.intent.action.TTS_SERVICE` 两条 intent 查询，用来发现系统识别服务和 TTS 引擎，不枚举安装包。权限只包括实现各档所必需的：网络、`FOREGROUND_SERVICE`、无障碍。第二档任务通知另加 `FOREGROUND_SERVICE_SPECIAL_USE` 和 `POST_NOTIFICATIONS`；第三档另加麦克风、`FOREGROUND_SERVICE_MICROPHONE`、悬浮窗。`POST_NOTIFICATIONS` 在第二档任务页首次打开时申请一次；第三档语音设置只读状态，不重复申请。未授予时对应入口不出现。不申请短信、通话记录、联系人、安装包权限。
 
 ---
 
@@ -922,7 +926,7 @@ data class VerifiedCommand(
 | 模型提供方看到界面文字           | 安全闸在请求之前。看不清默认拒绝。第一版不上传截图。第一次云端任务前告知使用者。本产品删不掉对方已收到的请求                                                                         |
 | 屏幕上的文字诱导模型越权         | 工具闭集。无安装、卸载、删除、发送、支付。包名白名单。观察、动作和请求三个上限见「停止原因」。同一失败第二次停止。不把这种文字过滤说成已经解决提示注入                               |
 | 其他应用识别虚拟触摸             | 接受。`MotionEvent.getDeviceId()` 为 -1 的情况可以被看见。不隐藏。支付、银行、钱包、会做检测的游戏不进已验证列表。点击走 root 的 bounds 中心；无障碍只用于写文字，不把它写成不可检测 |
-| 密钥或界面进日志、备份、崩溃上报 | 日志字段白名单。`allowBackup=false`。不接崩溃上报 SDK。shell stdout 不入库                                                                                                           |
+| 密钥或界面进日志、备份、崩溃上报 | 日志字段白名单。`allowBackup=false` 关闭云备份，`dataExtractionRules` 的 `<device-transfer>` 挡住 D2D。不接崩溃上报 SDK。shell stdout 不入库                                                                                                           |
 | XML 留在共享存储                 | 只写缓存目录，解析完即删                                                                                                                                                             |
 | 没有 root 仍被当成可用           | 检查清单直接不可用                                                                                                                                                                   |
 | 敏感界面上继续点                 | 两条路径都在注入前判定。拒绝则按键、启动、亮度和音量都不发生                                                                                                                         |
@@ -986,7 +990,7 @@ data class VerifiedCommand(
 | R7   | 停止晚于一次正在进行的 dump、shell 或模型请求                               | 中       | 使用者在 2.4–3.5 秒的 dump 期间按停止，或模型读阻塞                                    | `Shell.close()` 投到专用 IO，丢弃输出，不用 `waitAndClose()`；最坏等当前命令 15 秒。`DeepSeekClient.cancel()` 立即取消 HTTP，不等 60 秒。停止后不根据迟到的 stdout 点击 |
 | R8   | 息屏空壳、动画或安全输入框的 dump 被当成可点界面                            | 中       | 息屏命令仍成功；动画中 dump 失败                                                       | 无文字、无 content-desc 且无 clickable 则 `HollowDump`。dump 非 0 或超时则 `DumpFailed`。两种都不点击。指纹含 `checked` 和 `enabled`，开关变化能被识别                  |
 | R9   | 丢掉 `reasoning_content` 或本地补 null 导致下一轮 400                       | 中       | 思考被打开，或接口在思考关闭时仍返回该字段                                             | 任务循环不打开思考。客户端只在 API 返回时原样回传，缺失就省略，不补 null。PR 12 前用真实请求 spike 确认。400 停止且不重试                                               |
-| R10  | 密钥或通知正文进入日志或备份                                                | 高       | 把 stdout、XML 或密钥异常 message 写进日志；备份私有文件                               | 字段白名单；XML 不留；通知栏观察被拒绝；`allowBackup=false`；不接上报 SDK                                                                                               |
+| R10  | 密钥或通知正文进入日志或备份                                                | 高       | 把 stdout、XML 或密钥异常 message 写进日志；备份或 D2D 迁移私有文件                     | 字段白名单；XML 不留；通知栏观察被拒绝；`allowBackup=false` 加 `dataExtractionRules` 的 `<device-transfer>` 排除；不接上报 SDK                                            |
 | R11  | 为实现音量加电源或第二档悬浮停止，改去读输入设备、加 Zygisk，或提前做悬浮窗 | 中       | 初步设计 §9 写了悬浮按钮或音量加电源，而电源键到不了无障碍。Scene 是否占用按键过滤未测 | 第二档只有通知栏停止。第三档紧急停止只有悬浮球。组合键不实现，三项确认也不测按键。不打开 `/dev/input`，不加 Zygisk，不关闭 Scene，第二档不加悬浮窗                      |
 | R12  | 开机脚本在包被扫描到之前启动，或用 `am startservice` 被拒绝                 | 中       | 第三档 `service.sh`。这条尚未在本机 Magisk 脚本里实测                                  | 等 `sys.boot_completed=1` 且 `pm path` 能看到包，再用 `am start-foreground-service`。悬浮窗用 `appops set`，不用 `pm grant`；录音权限只在已授予时幂等 `pm grant`。验证失败不交付这一档 |
 | R13  | 无障碍树缺少部分控件                                                        | 中       | 设置 WLAN 页的「启用 WLAN」开关不在无障碍树，dump 可见；加完整树标志后仍缺失           | 前两档只用 dump 生成观察，避开这个问题。无障碍快照是候选优化，引入前逐屏验证覆盖。不把「非空」当成完整界面                                                              |
@@ -1048,11 +1052,11 @@ data class VerifiedCommand(
 5. **`input text` 不是文本通路。** 任何语言都不走它；英文返回 0 也不作为成功标准。
 6. **模型只有一条执行路径。** 逐步执行只 `POST /v1/chat/completions`，模型 `deepseek-flash`，显式关闭思考并要求工具调用；协议细节见「工具与模型协议」。不接 `openai-client` 3.8.0，不调用 `deepseek-v4-pro`（它不看图），不发「打开思考」的规划请求。读超时 60 秒是失败阈值，不是延迟指标；停止时 `cancel()` 取消当前请求。不提供模型选择设置。
 7. **第一版工具闭集。** 只有「工具与模型协议」表里的八个工具，没有第九个工具的注册表。坐标不交给模型，模型载荷不带 bounds；参数先白名单和范围校验再执行。`done` 可带不超过 80 个汉字的 `summary`。
-8. **屏幕编号只在一次观察内有效。** 下一次观察替换当前观察，旧编号立即作废；过期编号不点击。第一次把错误回给模型，第二次停止。
+8. **屏幕编号只在一次观察内有效。** 下一次观察替换当前观察，旧编号立即作废；过期编号不点击。云端模型循环第一次把错误回给模型，第二次停止；本地过程没有模型可接收错误，第一次就停。
 9. **安全闸在第一次注入之前，两条路径相同。** 本地技能和云端任务都先观察、再判定，然后才允许点击、按键、启动、亮度或音量。判定顺序和字段见「屏幕模型」。密码框、支付字样、锁屏、通知栏节点和空壳都不上传、不继续操作；看不清默认拒绝。锁屏观察去掉通知标题和正文，并且不发给模型。
 10. **日志只在本机，字段是白名单。** 时间、工具名、参数编号、结果、可选耗时；不留原始 XML、截图、密钥、输入正文、控件原文、stdout 或 stderr。API 密钥放在 Android Keystore 保护的应用私有文件里，不使用 EncryptedSharedPreferences。密钥不要求用户认证，否则无人值守任务无法跑；锁屏由安全闸拒绝，不靠 `setUnlockedDeviceRequired` 兜底。清单只看文件在不在，不发探测请求。
 11. **说法列表从空开始，模板只有一种。** 只有本机跑通的说法才写入，不统计覆盖率。无槽说法整句精确匹配；带参数的说法恰好一个 `{n}` 整数槽。命中后先在本地检查范围，越界或自动亮度开启时不写设置，也不把句子送去模型。说法文件不存构建号，构建号由命令目录统一把关。近义句不算本地命中；未命中且云端条件不满足时，句子不离开手机。
-12. **三个预算分开计数：观察 27，动作和模型请求各 25。** 27 = 首轮观察 1 + 25 个动作的复查 + `done` 的收尾读取 1。25 落在已确认的 15–25 规划区间顶部，是上限，不是目标。界面相对上一次观察没有变化就停；同一种失败第二次就停。计数规则见「停止原因」，结构指纹见「屏幕模型」。
+12. **三个预算分开计数：观察 27，动作 24，模型请求 25。** 25 次请求里最后一轮留给 `done`，所以正常完成最多 24 个动作；27 = 首轮观察 1 + 最多 24 个 UI 动作的复查 + `done` 的收尾读取 1 + 1 个余量（`get_screen` 或额外观察占用时，可用动作相应减少）。`ActionLimit` 是第 25 个动作的防御性停止，`RequestLimit` 是第 26 次请求的停止。25 落在已确认的 15–25 规划区间顶部，是上限，不是目标。界面相对上一次观察没有变化就停；同一种失败第二次就停。计数规则见「停止原因」，结构指纹见「屏幕模型」。
 13. **停止控制相对初步设计 §9 做了有意替换。** 第一档用任务页停止，第二档用前台服务通知停止，第三档才把 §9 的悬浮按钮做成悬浮球。停止把 `Shell.close()` 投到专用 IO 并调用 `DeepSeekClient.cancel()`，不等 60 秒读超时。不做音量加电源：`KEYCODE_POWER` 由系统消费，音量键只有拿 `FLAG_REQUEST_FILTER_KEY_EVENTS` 才能收到，Scene 是否占用这个过滤未测；不为此打开 `/dev/input` 或加 Zygisk。
 14. **第一版没有「等待确认」状态。** 枚举、状态图和代码里都不留这个占位。没有高风险工具，也没有确认对话框可被模型绕过。
 15. **命令目录带着构建号，空 stdout 默认算失败。** 每条命令在本机构建上整行跑通才写入；构建号不符则任务在检查设备时停止，不跑旧命令，也不自动改写。`allowsEmptyStdout` 缺省为假；`input tap`、`input swipe`、`input keyevent` 标为允许空。亮度读写、音量范围和坐标取值见「工具与模型协议」和「本地技能」。
@@ -1060,7 +1064,7 @@ data class VerifiedCommand(
 17. **开机只拉起进程，不自动跑任务。** 第三档用普通应用加 Magisk `service.sh`，`am start-foreground-service`；悬浮球开启时复用任务前台服务保持进程。悬浮窗用 `appops set`；录音权限只在已经授予时幂等 `pm grant`，开机不新增运行时权限。脚本不是特权来源。
 18. **三档是交付顺序，不是三套系统，也没有远程开关。** 能力是否可用由本机检查清单决定；语音、悬浮球、开机脚本在对应交付完成前没有入口。第一档 8–12 个工作日，第二档 2–3 周，第三档 6–8 周，分别从上一档完成之后起算。多出来的是状态机、安全闸、日志滚动、删除数据、构建号目录、三个上限、专用 IO 停止和检查清单。
 19. **不接入会上传堆栈或附加文本的崩溃和统计服务。** 单设备没有云端告警。观察和对话不落盘。
-20. **应用不参与自动备份。** `android:allowBackup="false"`，避免密钥和操作日志进入备份。
+20. **应用不参与自动备份。** `android:allowBackup="false"` 关闭云备份；`android:dataExtractionRules` 指向 `res/xml/data_extraction_rules.xml`，在 `<cloud-backup>` 和 `<device-transfer>` 中都排除全部私有域。`allowBackup=false` 单独不能挡住 Android 12+ 的 D2D 迁移，必须两项一起用。
 21. **前两档的观察来源只有 dump。** 无障碍只提供中文输入，不生成 `Observation`。无障碍快照是第二档之后的候选优化，只有实测表明 dump 是主要瓶颈或点击成功率不够时才引入；PR 9 因此延后或取消，PR 10 只保留 `type_text` 的映射。
 22. **点击和输入的目标按这台手机的树来定。** 观察保留可见文字节点，模型载荷带编号和结构字段、不带 bounds；超过节点上限则停止且不上传。`tap_node` 点 bounds 中心或最近可点击祖先中心，点击前核对前台包。`type_text` 按 resource-id、bounds 和 text 找回可编辑节点，空串清空。目标规则和错误处理见「工具与模型协议」。
 
@@ -1081,27 +1085,27 @@ data class VerifiedCommand(
 
 ### PR 1 — 建立 AutoDroid 最小工程
 
-- 涉及：Gradle 工程、`com.autodroid.assistant` 的清单、空的主 Activity、`minSdk`/`targetSdk` 37、`allowBackup=false`、应用显示名 AutoDroid。
+- 涉及：Gradle 工程、`com.autodroid.assistant` 的清单、空的主 Activity、`minSdk`/`targetSdk` 37、`allowBackup=false`、`dataExtractionRules`、应用显示名 AutoDroid。
 - 依赖：无。
-- 说明：能安装到这台 Pixel 8 的空应用。不引入 libsu，不申请麦克风和悬浮窗。AGP 版本用本机能编译 SDK 37 的版本，不在架构里另锁一个未验证的版本号。依赖版本只在后续 PR 按已确认清单加入。
+- 说明：能安装到这台 Pixel 8 的空应用。清单同时声明 `android:allowBackup="false"` 和 `android:dataExtractionRules="@xml/data_extraction_rules"`，资源文件在 `<cloud-backup>` 和 `<device-transfer>` 中都排除全部私有域；只写 `allowBackup=false` 挡不住 Android 12+ 的 D2D。不引入 libsu，不申请麦克风和悬浮窗。AGP 版本用本机能编译 SDK 37 的版本，不在架构里另锁一个未验证的版本号。依赖版本只在后续 PR 按已确认清单加入。
 
 ### PR 2 — 进程内 root shell 与不可用状态
 
 - 涉及：`exec/RootShell`、`probe` 的 root 与 SELinux 检查、主界面上的 root 状态。
 - 依赖：PR 1。
-- 说明：libsu core 6.0.0，`FLAG_MOUNT_MASTER`。`setTimeout(15)` 只用于 shell 启动验证。命令在单线程协程，单条命令的 15 秒由 `RootShell.exec` 用 `enqueue` 加限时等待实现。启动时建成 shell，再调用该实例的 `isRoot()`。检查清单先显示「正在检查设备」；libsu 在未授权时可能等约 30 秒才落到 `sh`，界面不能看起来像卡死。提供「重新检查设备」，先把 `Shell.close()` 投到专用 IO 关掉缓存的非 root shell，再重跑探针。没有 root 或不是 Enforcing 时，界面使用检查清单里的固定说法，助手不可用。这一 PR 不点击、不改设置。可以用一条只读的 `id` 确认域是 `magisk`。
+- 说明：libsu core 6.0.0，`FLAG_MOUNT_MASTER`。`setTimeout(15)` 只用于 shell 启动验证。命令在单线程协程，单条命令的 15 秒由 `RootShell.exec` 用 `enqueue` 加限时等待实现。启动时建成 shell，再调用该实例的 `isRoot()`。检查清单先显示「正在检查设备」；libsu 在未授权时可能等约 30 秒才落到 `sh`，界面不能看起来像卡死。提供「重新检查设备」，先在专用关闭线程关掉缓存的非 root shell 并等关闭返回，再重跑探针。没有 root 或不是 Enforcing 时，界面使用检查清单里的固定说法，助手不可用。这一 PR 不点击、不改设置。可以用一条只读的 `id` 确认域是 `magisk`。
 
 ### PR 3 — 本机日志、停止标志、删除本机数据
 
 - 涉及：`log`、设置里的日志查看和清空、任务停止标志、删除本机数据。
 - 依赖：PR 1。与 PR 2 可并行审查，合并时一起进主界面。
-- 说明：日志字段按白名单写入应用私有目录，7 天或 1 MiB 滚动。停止标志可被后续执行器观察。删除动作清日志、说法文件，以及将来的密钥和无障碍确认结果。这一 PR 还没有任务可停，停止按钮作用于标志本身，并留下一条日志。
+- 说明：日志字段按白名单写入应用私有目录，7 天或 1 MiB 滚动。停止标志可被后续执行器观察。删除动作清日志、说法文件、将来的密钥、无障碍确认结果和按键说话开关；PR3 合并时先覆盖三个固定目录，PR8 加 `files/a11y`，PR16 加 `SharedPreferences` 的 `speech`。这一 PR 还没有任务可停，停止按钮作用于标志本身，并留下一条日志。D2D 由 PR1 的 `dataExtractionRules` 统一挡住，不在删除器里重复处理。
 
 ### PR 4 — dump 感知与屏幕模型
 
 - 涉及：`perception`、缓存目录临时 XML、`Observation` 与编号。
 - 依赖：PR 2。
-- 说明：经唯一 shell 做 `uiautomator dump`。前两档只有这一条观察来源，字段按 API 段的 `ScreenNode` 一次补齐，包括 `checkable`、`checked`、`selected`、`enabled`、`password` 和父编号。`finally` 删除临时 XML，进程启动时清理残留。空壳规则和编号有效期见「屏幕模型」。不把结果发往网络，不提交从手机拷回的真实 XML。无障碍快照不是这一 PR 或第二档的依赖。
+- 说明：经唯一 shell 做 `uiautomator dump`。前两档只有这一条观察来源，字段按 API 段的 `ScreenNode` 一次补齐，包括 `checkable`、`checked`、`selected`、`enabled`、`password` 和父编号。`finally` 删除临时 XML，进程启动时清理残留。空壳规则和编号有效期见「屏幕模型」。`ObservationStore` 暴露 `currentObservationId()`，供 `tap_node` 和 `type_text` 在解析编号前比较代次，挡住新观察复用同号节点的情况。不把结果发往网络，不提交从手机拷回的真实 XML。无障碍快照不是这一 PR 或第二档的依赖。
 
 ### PR 5 — 安全闸
 
@@ -1113,37 +1117,37 @@ data class VerifiedCommand(
 
 - 涉及：`exec` 的按键、tap、swipe、启动应用、亮度读取和写入、命令目录、`allowsEmptyStdout`。
 - 依赖：PR 2、PR 3、PR 4。
-- 说明：命令目录只收在 `CP3A.261005.005` 上跑通的整行命令，空 stdout 和超时规则见「失败语义」与 `RootShell` 接口。亮度用 `cmd display get-brightness --unit percentage` 读，按 float 解析后取整，范围固定 0–100；写入前读 `settings get system screen_brightness_mode`，`1` 表示自动亮度开启，开启则返回错误、不写。音量范围从 `cmd media_session volume --stream 3 --get` 的 `range [a..b]` 读取。按键增加 `enter`（`KEYCODE_ENTER`），用来提交搜索框或输入框。增加一条已验证的前台包读取命令，供 `tap_node` 在点击前核对；读不到就不点。`launch_app` 的已验证清单在本 PR 定义为时钟和本机演示应用两个包，写进安装包内的只读清单；新增应用要重新验证后发版。打开设置走已验证的设置命令，不算 `launch_app` 的目标。本机已确认 root 域 `input tap` 退出 0 且无 stdout。这一 PR 可以没有 WLAN 流程；tap、swipe、keyevent、启动应用、设置亮度必须有可调用入口。`tap_node` 的 bounds 中心、最近可点击祖先和前台包校验也在本 PR 完成，供 PR 7 使用。`swipe` 不进入八个工具，由仪器测试覆盖。坐标只用当前 dump 的 bounds，不读 `wm size`。
+- 说明：命令目录只收在 `CP3A.261005.005` 上跑通的整行命令，空 stdout 和超时规则见「失败语义」与 `RootShell` 接口。亮度用 `cmd display get-brightness --unit percentage` 读，按 float 解析后取整，范围固定 0–100；写入前读 `settings get system screen_brightness_mode`，`1` 表示自动亮度开启，开启则返回错误、不写。音量范围从 `cmd media_session volume --stream 3 --get` 的 `range [a..b]` 读取。按键增加 `enter`（`KEYCODE_ENTER`），用来提交搜索框或输入框。增加一条已验证的前台包读取命令，供 `tap_node` 在点击前核对；读不到就不点。`tap_node(store, nodeId, expectedObservationId)` 先比较观察代次，不一致按 `NodeIdExpired` 处理，不解析节点。`launch_app` 的已验证清单在本 PR 定义为时钟和本机演示应用两个包，写进安装包内的只读清单；新增应用要重新验证后发版。打开设置走已验证的设置命令，不算 `launch_app` 的目标。本机已确认 root 域 `input tap` 退出 0 且无 stdout。这一 PR 可以没有 WLAN 流程；tap、swipe、keyevent、启动应用、设置亮度必须有可调用入口。`tap_node` 的 bounds 中心、最近可点击祖先和前台包校验也在本 PR 完成，供 PR 7 使用。`swipe` 不进入八个工具，由仪器测试覆盖。坐标只用当前 dump 的 bounds，不读 `wm size`。
 
 ### PR 7 — 第一档任务引擎与 WLAN 过程
 
 - 涉及：`task` 的本地技能子集、`skill/OpenWlan`、任务页入口、界面停止。
 - 依赖：PR 3、PR 4、PR 5、PR 6。
-- 说明：状态机和终态原因按「任务状态机」与「停止原因」。第一次注入前先观察并过安全闸；动作后观察兼作下一步预检。本地过程经「观察 → 完成」结束，收尾观察失败用 `TrailingObservationFailed` 并带上底层原因。`TaskEngine` 由 `Application` 持有，`start` 用应用级协程作用域，Activity 只订阅状态；旋转或退到后台不取消任务。停止把 `Shell.close()` 投到专用单线程 IO，不阻塞主线程。本机已确认 WLAN 路径是「设置 → 网络和互联网 → 互联网」：第三步页面标题是 WLAN，开关是 `com.android.settings:id/switchWidget`（`android.widget.Switch`，checked 可读），Switch 本身 clickable=false，要点「启用 WLAN」所在整行。过程在读到开关后按 checked 判断，已开则不点，未开才点开关行。失败即停并写日志。动作后的读取不设比 dump 更短的轮询。成功后才把无槽说法「打开 WLAN」写入说法文件，文件不再存构建号。不接模型，不含中文文本输入，不含语音。不把这一 PR 砍回 3–5 天脚本。单元测试覆盖转移、终态原因、动作后观察替换旧编号、过期编号的第一次和第二次、观察和动作上限的边界。另有一条：假 shell 阻塞，1 秒时 stop，约 1 秒进入 `Stopped`。再加一条：任务进行中旋转，任务继续，终态仍写入日志。**第一档到此结束。**
+- 说明：状态机和终态原因按「任务状态机」与「停止原因」。第一次注入前先观察并过安全闸；动作后观察兼作下一步预检。本地过程经「观察 → 完成」结束，收尾观察失败用 `TrailingObservationFailed` 并带上底层原因。`TaskEngine` 由 `Application` 持有，`start` 用应用级协程作用域，Activity 只订阅状态；旋转或退到后台不取消任务，设备检查要分别覆盖旋转和退到后台。停止把 `Shell.close()` 投到专用单线程 IO，不阻塞主线程。`SettingsActivity` 的「删除本机数据」只在任务运行状态禁用，终态允许删除。安全闸的顺序是 `assess → withoutNotificationText → store.replace → 按 verdict`，`Deny` 路径不能跳过锁屏去文字。本机已确认 WLAN 路径是「设置 → 网络和互联网 → 互联网」：第三步页面标题是 WLAN，开关是 `com.android.settings:id/switchWidget`（`android.widget.Switch`，checked 可读），Switch 本身 clickable=false，要点「启用 WLAN」所在整行。过程在读到开关后按 checked 判断，已开则不点，未开才点开关行。失败即停并写日志。动作后的读取不设比 dump 更短的轮询。成功后才把无槽说法「打开 WLAN」写入说法文件，文件不再存构建号。不接模型，不含中文文本输入，不含语音。不把这一 PR 砍回 3–5 天脚本。单元测试覆盖转移、终态原因、动作后观察替换旧编号、过期编号的本地停止（第一次 / 第二次规则属于 PR13 的模型循环）、观察和动作上限的边界；预算默认按观察 27、动作 24。另有一条：假 shell 阻塞，1 秒时 stop，约 1 秒进入 `Stopped`。再加一条：任务进行中旋转或退到后台，任务继续，终态仍写入日志。**第一档到此结束。**
 
 ### PR 8 — 无障碍三项确认
 
 - 涉及：无障碍服务、确认用的本机记录、检查清单文案。
 - 依赖：PR 7。
-- 说明：服务在系统设置里可见，描述写明读取可见控件和写入文字，不写点击。只验证与 Scene 共存、解锁后 launcher 节点、标准 `EditText` 的中文 `ACTION_SET_TEXT`。结果写入 `files/a11y/confirmation.json`，字段是构建号、三项结果和确认时间；`删除本机数据` 删除这个文件。未确认时云端入口不出现；确认失败时显示固定说法，云端入口仍不可用，中文输入不可用，点击继续走 bounds 中心。2026-12-02 的预验证三项都通过，这一 PR 仍要按三项确认在本机记录完整结果。不在这一 PR 把无障碍快照接成任务的 `Observation`，也不把确认用的读取当成主线。不测按键过滤，不关闭 Scene。
+- 说明：服务在系统设置里可见，描述写明读取可见控件和写入文字，不写点击。只验证与 Scene 共存、解锁后 launcher 节点、标准 `EditText` 的中文 `ACTION_SET_TEXT`。桌面包不预取：启动 HOME 后轮询活动窗口，取非本应用、非 `com.android.systemui` 的包名；不用 `RoleManager.getRoleHolders`，也不加 `MANAGE_ROLE_HOLDERS`。结果写入 `files/a11y/confirmation.json`，字段是构建号、三项结果和确认时间；`删除本机数据` 删除这个文件，D2D 由 `dataExtractionRules` 排除。构建号不符、文件损坏或读取失败时，`confirmation` 置 null，确认页三行显示「未检查」。未确认时云端入口不出现；确认失败时显示固定说法，云端入口仍不可用，中文输入不可用，点击继续走 bounds 中心。PR8 只提供 `A11yConfirmationState`，入口由 PR14 画、PR13 提供 `CloudEntry`。2026-12-02 的预验证三项都通过，这一 PR 仍要按三项确认在本机记录完整结果。不在这一 PR 把无障碍快照接成任务的 `Observation`，也不把确认用的读取当成主线。不测按键过滤，不关闭 Scene。
 
 ### PR 9 — 无障碍观察（延后，可选）
 
 - 涉及：`perception` 的无障碍快照、与 dump 共用的 `Observation`。
 - 依赖：PR 4、PR 8。
-- 说明：本版不实现。第二档先用 dump-only 跑通五条任务并记录真实耗时和点击成功率；只有实测表明 dump 是主要瓶颈或坐标点击成功率不够，才启动这个 PR。启动后从无障碍节点生成与 PR 4 相同的 `Observation`，服务配置声明 `flagIncludeNotImportantViews` 和 `flagRetrieveInteractiveWindows`。快照没有可用节点或服务未连接才 dump。本机已确认设置 WLAN 开关不在无障碍树里，这类界面按 dump 处理；引入前逐屏验证覆盖，不把「非空」当成完整界面。这一 PR 不重复做三项确认，也不成为第二档 `get_screen` 的前置。时钟 resource-id 列表保持为空，除非同一次本机 dump 已经记下具体 id。
+- 说明：本版不实现，Plan 是决策备忘。第二档先用 dump-only 跑通五条任务并记录真实耗时和点击成功率；只有实测表明 dump 是主要瓶颈或坐标点击成功率不够，才启动这个 PR。启动条件由具体 Owner 签字，Owner 未定时 50% / 90% / 2 次只是建议值；PR14 执行记录完成后 30 天内没有启动或取消决定，就把 PR9 标记为取消。启动时另写实现 Plan，不在本版写文件表、测试表或回退表。安全硬约束：快照必须覆盖 `password`、支付词、`element:lockscreen`、通知栏两个标记、包名集合和节点数；缺一个就返回 `Incomplete` 并回退 dump，不能把「非空」当成完整界面。覆盖验证先用一个只读的 `readRaw()` 入口取快照，再产出覆盖表；生产读取器只在覆盖表之后写。覆盖表只存 resource-id，或写清最小页面标记的存放和删除方式。本机已确认设置 WLAN 开关不在无障碍树里，这类界面按 dump 处理。这一 PR 不重复做三项确认，也不成为第二档 `get_screen` 的前置。
 
 ### PR 10 — 文本目标解析
 
 - 涉及：`type_text` 的执行侧。
 - 依赖：PR 6、PR 8。不依赖 PR 9。
-- 说明：`tap_node` 的 bounds 中心、可点击祖先和前台包校验已经在 PR 6 / PR 7 实现，本 PR 不再做无障碍点击。`type_text` 要求当前观察里的 editable 编号，执行器按该节点的 resource-id、bounds 和 text 在无障碍树里找回同一个节点，对该节点 `ACTION_SET_TEXT`。找不到就停止 `InputChannelUnavailable`，不按焦点猜另一个框。空字符串表示清空。本机已验证：`type_text` 对非焦点但 editable 的节点也能写入。输入后的提交用 `press_key(enter)`，不靠点搜索图标。不走 `input text`。坐标仍然不作为外部参数。
+- 说明：`tap_node` 的 bounds 中心、可点击祖先和前台包校验已经在 PR 6 / PR 7 实现，本 PR 不再做无障碍点击。`type_text` 要求当前观察里的 editable 编号，工具调用携带产生编号的观察 id；执行器先比较 `ObservationStore.currentObservationId()`，不一致按 `NodeIdExpired` 处理，不读无障碍树。再按该节点的 resource-id、bounds 和 text 在无障碍树里找回同一个节点，对该节点 `ACTION_SET_TEXT`。找不到就停止 `InputChannelUnavailable`，不按焦点猜另一个框。空字符串表示清空。`type_text` 的复查观察跳过结构指纹，无条件替换当前观察。本机已验证：`type_text` 对非焦点但 editable 的节点也能写入。输入后的提交用 `press_key(enter)`，不靠点搜索图标。不走 `input text`。坐标仍然不作为外部参数。
 
 ### PR 11 — 密钥存储、检查清单的密钥和已验证应用
 
 - 涉及：Keystore 私有文件、设置里的保存和清除、检查清单的密钥和已验证应用行。
 - 依赖：PR 3、PR 7。
-- 说明：密钥不明文回显，不进日志。`setUserAuthenticationRequired(false)`，解密不弹窗。`删除本机数据` 删除密钥文件和 Keystore 别名。清单只看文件在不在，不向 DeepSeek 发探测请求。没有密钥时云端入口不可用，本地说法仍可用。清单文案按本文的固定说法。说法文件不再存构建号；构建号由命令目录统一把关。已验证应用清单由 PR 6 维护，本 PR 只显示清单，不增加包名。
+- 说明：密钥不明文回显，不进日志。`setUserAuthenticationRequired(false)`，解密不弹窗。`删除本机数据` 删除密钥文件和 Keystore 别名；`LocalDataEraser` 先删文件，成功后再删别名，文件删除失败时保留别名。清单只看文件在不在，不向 DeepSeek 发探测请求。没有密钥时云端入口不可用，本地说法仍可用。清单文案按本文的固定说法。说法文件不再存构建号；构建号由命令目录统一把关。已验证应用清单由 PR 6 维护，本 PR 只显示清单，不增加包名。密钥只提供 `ApiKeyStore.state` / `load()`，不画入口、不生产 `ApiKeyMissing`；云端入口和 `TaskEngine` 的密钥检查由 PR13 的 `CloudEntry` 接入。
 
 ### PR 12 — DeepSeek 客户端
 
@@ -1155,28 +1159,28 @@ data class VerifiedCommand(
 
 - 涉及：八个工具、完整状态机、观察/动作/请求三个上限、无变化、重复失败、任务前台服务通知上的停止。
 - 依赖：PR 5、PR 7、PR 10、PR 12。
-- 说明：工具、协议、预算和停止语义按「工具与模型协议」「停止原因」「失败语义」，本 PR 不另立规则。`get_screen` 走 dump，第二档不退回成每步无障碍快照。`type_text` 走 PR 10 的映射；`done.summary` 只用于任务页和 TTS。通知栏停止可用之前，不把云端循环暴露成可运行任务。任务前台服务用 `specialUse` 和 `FOREGROUND_SERVICE_SPECIAL_USE`，并声明 `POST_NOTIFICATIONS`；不含麦克风；本机 `startForeground` 失败则这一档不算完成。第二档没有悬浮窗，也没有音量加电源。单元测试覆盖云端转移、终态原因、重复观察、`RequestLimit`、非 UI 动作不误判 `NoScreenChange`、模型读取阻塞时停止能进入终态。
+- 说明：工具、协议、预算和停止语义按「工具与模型协议」「停止原因」「失败语义」，本 PR 不另立规则。观察、动作、请求默认上限是 27 / 24 / 25：25 次请求的最后一轮留给 `done`，正常完成最多 24 个动作，`ActionLimit` 是第 25 个动作的防御性停止。`get_screen` 走 dump，第二档不退回成每步无障碍快照。`type_text` 走 PR 10 的映射，`ActionCompleted` 用 `changesScreen` 和 `compareFingerprint` 区分，`type_text` 跳过指纹并强制替换观察。工具调用携带期望观察 id，`tap_node` 和 `type_text` 先比较代次。`done.summary` 只用于任务页和 TTS。通知栏停止可用之前，不把云端循环暴露成可运行任务。任务前台服务用 `specialUse` 和 `FOREGROUND_SERVICE_SPECIAL_USE`，并声明 `POST_NOTIFICATIONS`；不含麦克风；本机 `startForeground` 失败则这一档不算完成。第二档没有悬浮窗，也没有音量加电源。单元测试覆盖云端转移、终态原因、重复观察、`RequestLimit`、非 UI 动作不误判 `NoScreenChange`、`type_text` 不误判 `NoScreenChange`、模型读取阻塞时停止能进入终态。
 
 ### PR 14 — 五个固定任务与白天往返记录
 
 - 涉及：五条固定任务（T1–T5，见 PR14 Plan 的表）的说法或过程登记、第一条云端任务的耗时写入日志。带 `{n}` 的本地说法不在本 PR，移到后续过程 PR，需要单独的亮度 / 音量本地过程和范围检查。
 - 依赖：PR 13。
-- 说明：五条固定任务已选定为 T1–T5（打开时钟、进入设置、进入设置后返回、进入无障碍确认页、在确认页写入晚安），见 PR14 Plan 的表；它们都从已验证范围选出，而且都不是已收录的本地说。清单和风险在这一 PR 开始前写好。任务筛选标准写明：不使用滚动，不依赖 `checked` 开关状态，不临时加应用包名；需要打开应用时只引用 PR 6 的已验证应用清单。每条失败能停。第一条在工作日白天记录模型往返。完成结果用 `done.summary`，只做展示和朗读，不当成可信指令。完成前界面不把自然句子写成已支持。**第二档到此结束。** 悬浮球、识别、TTS、开机脚本仍不进入这一 PR。
+- 说明：五条固定任务已选定为 T1–T5（打开时钟、进入设置、进入设置后返回、进入无障碍确认页、在确认页写入晚安），见 PR14 Plan 的表；它们都从已验证范围选出，而且都不是已收录的本地说。清单和风险在这一 PR 开始前写好。任务筛选标准写明：不使用滚动，不依赖 `checked` 开关状态，不临时加应用包名；需要打开应用时只引用 PR 6 的已验证应用清单。任务运行中隐藏任务页的固定任务节和「停止当前任务」，第二档停止走通知栏；设置页的查看日志、清空日志、停止任务、删除数据在运行中隐藏或禁用，任务结束恢复。保护由 UI 状态实现，不依赖模型「不点」。每条失败能停。第一条在工作日白天记录模型往返。完成结果用 `done.summary`，只做展示和朗读，不当成可信指令；摘要按语义验收，不要求逐字。完成前界面不把自然句子写成已支持。**第二档到此结束。** 悬浮球、识别、TTS、开机脚本仍不进入这一 PR。
 
 ### PR 15 — 悬浮球
 
 - 涉及：悬浮窗、`appops` 说明、触发和紧急停止。`TaskEngine` 增加 `paused`、`pause()`、`resume()`；暂停只在任务非空闲时挡住下一步。悬浮球开启时任务前台服务保持进程。
 - 依赖：PR 14。
-- 说明：这是初步设计 §9 的悬浮按钮，只在第三档出现。悬浮窗权限用 `appops set`，不用 `pm grant`。紧急停止走已有的 `EmergencyStop`。不新增工具，不做音量加电源，不读输入设备。不在这一 PR 做语音。
+- 说明：这是初步设计 §9 的悬浮按钮，只在第三档出现。悬浮窗权限用 `appops set`，不用 `pm grant`。紧急停止走已有的 `EmergencyStop`。不新增工具，不做音量加电源，不读输入设备。不在这一 PR 做语音。悬浮球开启且权限允许时，`FloatingBallController` 在挂载和 `onActivityResumed` 时调用 `TaskForegroundController.holdForOverlay()`，卸载或权限撤销时调用 `releaseOverlay()`；`TaskEngine` 终态不停止服务，通知回到空闲。权限撤销时如果任务还在运行，服务继续，通知栏停止仍可用；只有没有运行中任务时才停服务。面板的触发项每次打开重建，点击前再判一次云端入口。
 
 ### PR 16 — 按键说话与系统 TTS
 
 - 涉及：`SpeechRecognizer`、系统 TTS、麦克风前台服务类型。
 - 依赖：PR 15。
-- 说明：按下才听，松手结束，非常驻麦克风，系统显示麦克风指示。清单含 `FOREGROUND_SERVICE_MICROPHONE`；`POST_NOTIFICATIONS` 已在第二档声明，打开语音设置时申请，未授予时语音入口不可用。识别结果进入现有任务入口：命中说法则本地执行，否则走云端条件。短结果用 `done.summary` 朗读，超过约 80 个汉字只播报「详情在界面上」。不做 Porcupine，不做热词。
+- 说明：按下才听，松手结束，非常驻麦克风，系统显示麦克风指示。清单含 `FOREGROUND_SERVICE_MICROPHONE`；`POST_NOTIFICATIONS` 已在第二档声明并由任务页首次请求，打开语音设置时只读状态、不重复申请，未授予时语音入口不可用。语音输入从悬浮球面板的语音行打开一个最小 `SpeechActivity`，由这个可见 Activity 提供按住说话控件并启动麦克风前台服务；面板本身不直接启动麦克风服务，`SYSTEM_ALERT_WINDOW` 不满足 Android 14+ 的 while-in-use 规则。识别结果进入现有任务入口：命中说法则本地执行，否则走云端条件。短结果用 `done.summary` 朗读，超过约 80 个汉字只播报「详情在界面上」。删除本机数据时清除 `speech` 偏好并取消正在进行的语音段。不做 Porcupine，不做热词。
 
 ### PR 17 — Magisk service.sh 开机拉起
 
 - 涉及：新建 Magisk 模块目录中的 `service.sh` 和 `module.prop`（id、name、version、versionCode、author、description）。不修改本机已有模块。
 - 依赖：PR 13 的前台服务，以及 PR 15 若开机后需要悬浮窗权限。语音不是开机的前提。
-- 说明：等 `sys.boot_completed=1`，等包管理器能看到 `com.autodroid.assistant`，再 `am start-foreground-service`。服务在时限内 `startForeground`。悬浮窗用 `appops set`，只在已允许时幂等重写。录音权限只在已授予时幂等 `pm grant`，开机不新增运行时权限。脚本可以在进程消失后把服务再拉起来，但不增加权限，也不自动开始任务。必须在这台手机的开机路径上验证。失败则不把脚本留在模块里。**第三档到此结束。**
+- 说明：等 `sys.boot_completed=1`，等用户存储可用（`sys.user.0.ce_available=true` 或 `dumpsys user` 显示 `RUNNING_UNLOCKED`），等包管理器能看到 `com.autodroid.assistant`，再 `am start-foreground-service`。等待有上限，超时写 `user_timeout`，不无限重试。服务在时限内 `startForeground`。悬浮窗用 `appops set`，只在已允许时幂等重写。录音权限只在已授予时幂等 `pm grant`，开机不新增运行时权限。脚本可以在进程消失后把服务再拉起来，但不增加权限，也不自动开始任务。必须在这台手机的开机路径上验证。失败则不把脚本留在模块里。**第三档到此结束。**

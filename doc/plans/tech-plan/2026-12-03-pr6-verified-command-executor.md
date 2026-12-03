@@ -26,13 +26,13 @@ PR4 的 `perception` 和 PR5 的 `safety` 只有 Tech Plan，代码还没进仓�
 ## 核心目标
 
 1. 建立只读的已验证命令目录和执行器。每条命令带构建号和 `allowsEmptyStdout`，构建号不符时执行器不发出任何命令；生产代码只在目录里保存命令字符串，`press_key`、`tap_node`、`swipe`、`launch_app`、亮度读写和音量读写的入口都从这里取命令。
-2. 把设备侧的拒绝规则做实：`tap_node` 解析编号、最近可点击祖先、空 bounds 和前台包；`launch_app` 只接受已验证应用清单里的包；`set_brightness` 固定 0–100 并拒绝自动亮度；`set_volume` 使用运行时读到的媒体音量范围；`swipe` 只作为执行器入口。每条命令和每条拒绝都有 JVM 测试或真机测试。
+2. 把设备侧的拒绝规则做实：`tap_node` 先核对观察代次，再解析编号、最近可点击祖先、空 bounds 和前台包；`launch_app` 只接受已验证应用清单里的包；`set_brightness` 固定 0–100 并拒绝自动亮度；`set_volume` 使用运行时读到的媒体音量范围；`swipe` 只作为执行器入口。每条命令和每条拒绝都有 JVM 测试或真机测试。
 
 ## 核心设计
 
 ### 范围与依赖
 
-PR6 新增 `exec` 包的命令目录、已验证应用清单、执行器和解析辅助，修改 `task/StopReason.kt`。它不建工具网关、任务状态机、模型客户端、无障碍、界面或前台服务，也不实现 `type_text`。
+PR6 新增 `exec` 包的命令目录、已验证应用清单、执行器和解析辅助，修改 `task/StopReason.kt`。它不建工具网关、任务状态机、模型客户端、无障碍、界面或前台服务；`type_text` 属 PR10，`ToolGateway` 和 `screenText` 属 PR13。PR6 只做 `tap_node`、`press_key`、`launch_app`、亮度、音量、前台包读取、`open_settings`、`swipe`。
 
 | 依赖 | 用途 | 状态 |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ class CommandExecutor(
     private val build: String,
 ) {
     suspend fun pressKey(key: PressKey): ExecResult<Unit>
-    suspend fun tapNode(store: ObservationStore, nodeId: Int): ExecResult<Unit>
+    suspend fun tapNode(store: ObservationStore, nodeId: Int, expectedObservationId: Long): ExecResult<Unit>
     suspend fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int, durationMs: Int): ExecResult<Unit>
     suspend fun launchApp(packageName: String): ExecResult<Unit>
     suspend fun openSettings(): ExecResult<Unit>
@@ -172,6 +172,7 @@ root 不可用时 `RootShell.exec` 返回退出码 -1、输出为空，`commandE
 - 为假的记录：其余八条，包括 `foreground_package`、`resolve_activity`、`start_activity`、`open_settings`、三条读取和 `write_volume`。这些命令按架构的缺省规则处理，空输出说明命令没有按预期工作。`write_volume` 在 2026-12-03 的 adb 核对里有三行 `[V]` 输出，不走空输出成功。
 - `resolve_activity` 的 `No activity found` 是非空 stdout，按成功返回给执行器，再由执行器判成 `AppNotVerified`。空 stdout 仍是 `CommandFailed`。
 - `start_activity` 的 `Status: ok` 是非空 stdout；退出 0 但输出里没有 `Status: ok` 时，执行器判成 `CommandFailed`。
+- `open_settings` 也按 `Status: ok` 判定：退出 0 且 stdout 含 `Status: ok` 才算成功，否则 `CommandFailed`。设备测试记录整行输出；实跑不满足时把缺少的检查补进执行器。
 
 ### 已验证的前台包读取
 
@@ -211,18 +212,21 @@ ActivityRecord\{[^}]*\s+u\d+\s+([A-Za-z0-9_.]+)/
 
 ### tap_node
 
-执行器签名是 `suspend fun tapNode(store: ObservationStore, nodeId: Int): ExecResult<Unit>`。`ObservationStore` 由 PR7 持有并在 `task` 调度器上使用，执行器只在同一个调度器上调用，不加锁。
+执行器签名是 `suspend fun tapNode(store: ObservationStore, nodeId: Int, expectedObservationId: Long): ExecResult<Unit>`。`ObservationStore` 由 PR7 持有并在 `task` 调度器上使用，执行器只在同一个调度器上调用，不加锁。
 
 构建号检查通过后，解析顺序是：
 
-1. `store.node(nodeId)` 为 null，返回 `NodeIdExpired`，不查前台包。
-2. 节点 `clickable` 为真，目标就是它；否则沿 `parentId` 逐级向上，取第一个 `clickable` 为真的祖先。
-3. 向上过程中 `parentId` 为 null、指向不存在的节点，或出现环，返回 `TargetNotClickable`。环用已访问 id 集合挡住，不依赖解析器一定没有坏数据。
-4. 目标的 `bounds.isEmpty` 为真（宽或高小于等于 0），返回 `EmptyBounds`。不计算中心点。
-5. 目标 `packageName` 为 null，返回 `ForegroundMismatch`。没有包名就无法核对前台，按不点处理。
-6. 跑前台包读取。读不到返回 `ForegroundUnavailable`；与目标包名不相等返回 `ForegroundMismatch`。
-7. 用 `bounds.centerX`、`bounds.centerY` 取整数中心，渲染 `input tap {x} {y}`，按 `allowsEmptyStdout = true` 执行。
-8. 命令成功就返回成功。执行器不做点击后复查，也不重试；PR7 在动作后观察，按结构指纹判断有没有变化。
+1. 比较 `store.currentObservationId()` 与 `expectedObservationId`。两者不一致（含当前没有观察）返回 `NodeIdExpired`，不解析节点、不读前台包、不发 `input tap`。
+2. `store.node(nodeId)` 为 null，返回 `NodeIdExpired`，不查前台包。
+3. 节点 `clickable` 为真，目标就是它；否则沿 `parentId` 逐级向上，取第一个 `clickable` 为真的祖先。
+4. 向上过程中 `parentId` 为 null、指向不存在的节点，或出现环，返回 `TargetNotClickable`。环用已访问 id 集合挡住，不依赖解析器一定没有坏数据。
+5. 目标的 `bounds.isEmpty` 为真（宽或高小于等于 0），返回 `EmptyBounds`。不计算中心点。
+6. 目标 `packageName` 为 null，返回 `ForegroundMismatch`。没有包名就无法核对前台，按不点处理。
+7. 跑前台包读取。读不到返回 `ForegroundUnavailable`；与目标包名不相等返回 `ForegroundMismatch`。
+8. 用 `bounds.centerX`、`bounds.centerY` 取整数中心，渲染 `input tap {x} {y}`，按 `allowsEmptyStdout = true` 执行。
+9. 命令成功就返回成功。执行器不做点击后复查，也不重试；PR7 在动作后观察，按结构指纹判断有没有变化。
+
+代次检查在节点解析之前：调用方传旧观察的编号时，即使新观察里恰好有同号节点，也返回 `NodeIdExpired`，不会点到新节点，也不会先跑前台命令。
 
 不检查 `enabled`、`selected`、`focused` 或 `password`。禁用节点点了没反应，由动作后的观察兜底；密码和敏感界面由 PR5 的安全闸在更早的位置拒绝。目标 bounds 来自当前 dump，执行器不读 `wm size`，不按屏幕尺寸裁剪或缩放。
 
@@ -232,7 +236,7 @@ ActivityRecord\{[^}]*\s+u\d+\s+([A-Za-z0-9_.]+)/
 
 | 情况 | 执行器结果 | 默认停止原因 | 第一次 / 第二次 |
 | --- | --- | --- | --- |
-| 编号不在当前观察 | `Failure(NodeIdExpired)` | `NodeIdExpired` | 第一次回错误文本，第二次停止 |
+| 观察代次不一致，或编号不在当前观察 | `Failure(NodeIdExpired)` | `NodeIdExpired` | 第一次回错误文本，第二次停止 |
 | 没有可点击祖先 | `Failure(TargetNotClickable)` | 无 | 回错误文本；同一目标第二次 `RepeatedFailure` |
 | 目标 bounds 为空 | `Failure(EmptyBounds)` | 无 | 同上 |
 | 前台包读不到 | `Failure(ForegroundUnavailable)` | `NodeIdExpired` | 第一次回错误文本，第二次停止 |
@@ -312,7 +316,7 @@ PR13 网关只做参数层的事：工具名在八个之内、`argumentsJson` �
 
 `--stream 3` 是 `STREAM_MUSIC`，产品只调媒体音量，不碰铃声和通知。范围是运行时读到的，当前设备是 0–25；不写死 0–15，也不缓存上一次的范围。
 
-**写入。** 候选是 `cmd media_session volume --stream 3 --set {value}`。`setVolume(value)` 先读范围和当前值，`value` 不在 `minimum..maximum` 内返回 `VolumeOutOfRange`，不写；范围内才执行写命令。写入成功只看退出码，不读回。设备测试在写入后读一次，确认当前值等于设定值，再恢复原值。
+**写入。** 候选是 `cmd media_session volume --stream 3 --set {value}`。`setVolume(value)` 先读范围和当前值，`value` 不在 `minimum..maximum` 内返回 `VolumeOutOfRange`，不写；范围内才执行写命令。写入成功只看退出码，不读回。设备测试先记下当前值，写一个与当前值不同的合法值（当前为 0 时写 1），写入后读一次确认等于写入值，再恢复原值。
 
 读取命令本身失败（空输出、非 0、超时）返回 `CommandFailed` 或 `CommandTimeout`；命令成功但范围解析失败返回 `VolumeRangeUnavailable`。PR7 的本地音量说法在预检时读不到范围，按 `CommandFailed` 停止，不执行；PR13 当成工具错误，第二次按 `RepeatedFailure`。音量写入不改界面结构，PR7 不重新观察。
 
@@ -338,6 +342,7 @@ suspend fun swipe(
 为什么不是工具：
 
 - 架构的工具闭集是 `get_screen`、`tap_node`、`type_text`、`press_key`、`launch_app`、`set_brightness`、`set_volume`、`done`，一共八个。加 `swipe` 就是第九个工具，需要新的参数校验、动作预算、错误文本和模型协议，超出本 PR。
+- `InvalidArgument` 只由 `swipe` 的非法参数产生；`swipe` 不是工具，PR13 的 `ToolErrorKind` 不应包含 `InvalidArgument`。如果 PR13 的映射表写了这一项，按本 Plan 删掉。
 - 当前没有任务需要滑动。第一档 WLAN 过程是三次点击，不需要列表滚动；PR14 的五条任务也按不滚动筛选。
 - 执行器入口已经有用途：设备测试用它验证注入命令的空 stdout 规则，以后的本地过程可以直接调用，不需要经过模型。
 - 如果以后确实要让模型滑动，那是新的产品决定，另开 PR，不在 PR6 预留工具位。
@@ -397,7 +402,8 @@ enum class ExecError {
 | `CommandTimeout` | `CommandTimeout` | `CommandTimeout` |
 | `CommandFailed` | `CommandFailed` | `CommandFailed`（任务失败，不回错误文本） |
 | `BrightnessReadInvalid`、`BrightnessModeUnavailable`、`VolumeRangeUnavailable` | `CommandFailed` | 工具错误；第二次 `RepeatedFailure` |
-| `TargetNotClickable`、`EmptyBounds`、`InvalidArgument` | `ScreenUnclear`（停止，本地过程没有模型可回错误文本） | 工具错误；第二次 `RepeatedFailure` |
+| `TargetNotClickable`、`EmptyBounds` | `ScreenUnclear`（停止，本地过程没有模型可回错误文本） | 工具错误；第二次 `RepeatedFailure` |
+| `InvalidArgument` | 不产生（本 PR 只有 `swipe` 的非法参数产生它） | 不产生；`swipe` 不是工具，PR13 的 `ToolErrorKind` 不映射这一项 |
 | `AutoBrightnessOn` | `ArgumentOutOfRange` | 工具错误；第二次 `RepeatedFailure` |
 | `BrightnessOutOfRange`、`VolumeOutOfRange` | `ArgumentOutOfRange` | 工具错误；第二次 `RepeatedFailure` |
 | `Cancelled` | 读 `StopController.reason`；没有原因按 `CommandFailed` | 同左 |
@@ -519,7 +525,7 @@ app/src/androidTest/java/com/autodroid/assistant/exec/
 | `BrightnessParseTest` | float 和模式 | `55.066006` → 55；`55.5` → 56；`100.4` → 100；`-0.4` → 0；`101`、空串、`NaN`、`Infinity` → 无效；模式 `0` / `1` / `null` / `2` 分别得到 `Off`、`On`、null、null |
 | `VolumeParseTest` | 多行范围和当前值 | 四行 `[V]` 输出取到 `0..25` 和当前 0；`range [0..15]` 同样；缺 `range`、`min > max`、当前值越界、空输出 → 无效；边界值 `min` / `max` 合法 |
 | `VerifiedAppsTest` | 清单 | 恰好两个包；无重复；都是合法包名；包含时钟和 AutoDroid；不包含设置、桌面和计算器；`verifiedPackage` 只返回清单原字符串 |
-| `CommandExecutorTest` | 执行器分支 | 假 `ShellRunner` 下：构建号不符返回 `BuildMismatch` 且不 exec；四条按键选对记录；点击成功、编号过期、无祖先、空 bounds、前台读不到、前台不一致、点击非 0、超时、shell 取消；启动未列包、解析不到组件、启动失败；打开设置成功、输出没有 `Status: ok`；自动亮度 `1` 拒绝写入、模式 `0` 写入、模式读不到不写；亮度读取无效、亮度越界；音量范围解析失败、音量越界；`swipe` 非法参数。读取命令的成功用例给可解析的非空 stdout，注入命令的成功用例给空 stdout；写亮度允许空 stdout，写音量仍按空 stdout 判 `CommandFailed` |
+| `CommandExecutorTest` | 执行器分支 | 假 `ShellRunner` 下：构建号不符返回 `BuildMismatch` 且不 exec；四条按键选对记录；点击成功、观察代次不一致（新观察同号 + 旧 id，返回 `NodeIdExpired` 且不执行 `input tap`）、编号过期、无祖先、空 bounds、前台读不到、前台不一致、点击非 0、超时、shell 取消；启动未列包、解析不到组件、启动失败；打开设置成功、输出没有 `Status: ok`；自动亮度 `1` 拒绝写入、模式 `0` 写入、模式读不到不写；亮度读取无效、亮度越界；音量范围解析失败、音量越界；`swipe` 非法参数。读取命令的成功用例给可解析的非空 stdout，注入命令的成功用例给空 stdout；写亮度允许空 stdout，写音量仍按空 stdout 判 `CommandFailed` |
 
 `CommandExecutorTest` 不依赖 Android 类，`build` 用固定字符串，`ScreenNode` 和 `ObservationStore` 用 PR4 的纯 Kotlin 类型。
 
@@ -530,11 +536,11 @@ app/src/androidTest/java/com/autodroid/assistant/exec/
 | `BuildGateDeviceTest` | 构建号检查 | 读 `Build.DISPLAY`，用 root 跑 `getprop ro.build.display.id` | 两者都等于 `CP3A.261005.005`；`isBuildVerified` 为真。构建号不符时所有入口返回 `BuildMismatch` 且不执行命令，由 `CommandExecutorTest` 用另一个构建号覆盖 |
 | `PressKeyDeviceTest` | `press_home`、`press_back`、`press_recents`、`press_enter` | 逐条调用；home 后用前台读取确认回到桌面；back 从设置页退出；recents 后 dump 有变化；enter 在设置搜索页按下 | 四条都退出成功；`home` 后前台包是 `bitpit.launcher`；没有超时、非 0 或崩溃 |
 | `ForegroundPackageDeviceTest` | `foreground_package` | 时钟前台、设置前台、设置搜索页点搜索框让键盘出现，三种状态各读一次 | 三种都读到对应应用包名；键盘打开时仍是应用包名，不是输入法包名 |
-| `TapDeviceTest` | `tap` | 设置首页 dump，点一个可点击行；重新 dump 后点一个不可点击文字节点；再用过期编号和切到桌面后的旧观察各试一次 | 两次有效点击进入下一层；过期编号、前台不一致都返回对应错误，屏幕不变化；空 bounds 由 `TapTargetTest` 覆盖 |
+| `TapDeviceTest` | `tap` | 设置首页 dump，点一个可点击行；重新 dump 后点一个不可点击文字节点；再用同号新观察 + 旧代次编号、过期编号和切到桌面后的旧观察各试一次 | 两次有效点击进入下一层；旧代次和过期编号返回 `NodeIdExpired`，前台不一致返回 `ForegroundMismatch`，屏幕都不变化；空 bounds 由 `TapTargetTest` 覆盖 |
 | `LaunchAppDeviceTest` | `resolve_activity`、`start_activity` | 对 `VerifiedApps.packages` 每个包调用 `launchApp`；再试一个不在清单的包和一个不存在的包 | 每个清单包启动后前台包等于目标包名；未列包和不存在的包返回 `AppNotVerified`，不启动 |
-| `OpenSettingsDeviceTest` | `open_settings` | 从桌面、设置子页和本应用前台各调用一次 `openSettings()` | 每次都落到设置首页；输出里有 `Status: ok`；命令退出 0 |
+| `OpenSettingsDeviceTest` | `open_settings` | 从桌面、设置子页和本应用前台各调用一次 `openSettings()` | 每次都落到设置首页；记录整行输出，内含 `Status: ok`；命令退出 0；不满足时把检查补进执行器 |
 | `BrightnessDeviceTest` | `read_brightness`、`read_brightness_mode`、`write_brightness` | 用测试夹具把自动亮度设为 `1` 后读值和 `setBrightness(40)`；再设为 `0` 后读值、写 40、再读、恢复原值 | `1` 时 `AutoBrightnessOn`，自动亮度仍为 `1`，亮度读回不变；`0` 时写入成功（stdout 为空也算成功），读回 40 ± 1，自动亮度仍为 `0`；恢复后读回原值。不发出写命令由 `CommandExecutorTest` 覆盖 |
-| `VolumeDeviceTest` | `read_volume`、`write_volume` | 读范围；写范围下限；再读；恢复原值；写范围外一个值 | 读到的范围包含下限和上限；下限写入成功并读回；越界返回 `VolumeOutOfRange`，音量读回不变；当前设备读到的范围是 0–25。不发出写命令由 `CommandExecutorTest` 覆盖 |
+| `VolumeDeviceTest` | `read_volume`、`write_volume` | 读范围和当前值；写一个与测试前值不同的合法值（当前为 0 时写 1）；再读；恢复原值；写范围外一个值 | 读到的范围包含下限和上限；写入值合法且与测试前值不同；读回等于写入值；越界返回 `VolumeOutOfRange`，音量读回不变；当前设备读到的范围是 0–25。不发出写命令由 `CommandExecutorTest` 覆盖 |
 | `SwipeDeviceTest` | `swipe` | 打开设置，dump 一次，按当前 bounds 从下往上滑，再 dump | 命令成功（空 stdout 也算）；两次观察的节点集合或 bounds 有变化；坐标不来自 `wm size` |
 
 设备测试的夹具命令（`am start -a android.settings.SEARCH_SETTINGS`、`getprop`、`settings put system screen_brightness_mode`、恢复亮度 / 音量）只出现在 `androidTest`，不进产品命令目录；`am start -W -a android.settings.SETTINGS` 是产品 `open_settings` 记录，不在此列。测试在 `finally` 里恢复自动亮度、亮度、音量和界面，失败时也恢复。
@@ -550,7 +556,7 @@ app/src/androidTest/java/com/autodroid/assistant/exec/
 | 启动 | 对时钟和 AutoDroid 各跑 `cmd package resolve-activity --brief` 和 `am start -W -n` | 解析出组件；`Status: ok`；前台包等于目标包名 |
 | 亮度拒绝 | 打开自动亮度，调用 `setBrightness(40)` | 返回 `AutoBrightnessOn`；自动亮度仍是开；亮度读回不变。不发出写命令由 `CommandExecutorTest` 覆盖 |
 | 亮度写入 | 关闭自动亮度，调用 `setBrightness(40)`，再读 | 读回 40 ± 1；自动亮度仍是关；恢复原值后读回原值 |
-| 音量 | 读范围，写到下限，再读 | 范围 0–25；写入后读回下限；恢复原值 |
+| 音量 | 读范围并记录当前值，写一个与当前值不同的合法值（当前 0 时写 1），再读 | 范围 0–25；读回等于写入值；恢复原值 |
 | 滑动 | 设置页执行 `swipe` | 页面滚动；前后两次 dump 有变化 |
 | 命令字符串集中 | `rg -n 'input \|settings \|cmd \|dumpsys \|pm \|am start\|monkey ' app/src/main` | 只命中 `CommandCatalog.kt`、PR2 的 `DeviceProbe.kt`、PR4 的 `ScreenDumper.kt`（实现后） |
 | 日志 | 跑完设备测试后看 `files/logs/ops.jsonl` | 没有 stdout、stderr、控件文字或命令字符串；PR6 不新增日志事件 |
@@ -577,7 +583,7 @@ adb -s <pixel-serial> shell 'pm list packages com.google.android.deskclock'
 
 ### 失败判定
 
-构建或 JVM 测试失败、目录里出现没有设备测试的记录、执行器在构建号不符时仍提交命令、除 `CommandCatalog.kt`、`DeviceProbe.kt` 的 `getenforce` 和 PR4 `ScreenDumper.kt` 的 dump 外生产代码出现新的命令字符串、`tap_node` 没有前台包核对就点击、前台包读不到时仍点击、`launch_app` 接受清单外的包、启动失败仍返回成功、自动亮度为 `1` 时写入亮度、亮度写后读回偏差超过 1、音量越界仍写入、`swipe` 被注册成工具、`StopReason` 多出没有生产者的成员、执行器写日志或把 stdout / stderr 入库、`type_text` 或 `get_screen` 提前出现、新增权限或运行时依赖，任一条出现，PR6 都不算完成。
+构建或 JVM 测试失败、目录里出现没有设备测试的记录、执行器在构建号不符时仍提交命令、除 `CommandCatalog.kt`、`DeviceProbe.kt` 的 `getenforce` 和 PR4 `ScreenDumper.kt` 的 dump 外生产代码出现新的命令字符串、`tap_node` 不先比较观察代次、`tap_node` 没有前台包核对就点击、前台包读不到时仍点击、`launch_app` 接受清单外的包、启动失败仍返回成功、`open_settings` 输出没有 `Status: ok` 仍算成功、自动亮度为 `1` 时写入亮度、亮度写后读回偏差超过 1、音量越界仍写入、`swipe` 被注册成工具、`StopReason` 多出没有生产者的成员、执行器写日志或把 stdout / stderr 入库、`type_text` 或 `get_screen` 提前出现、新增权限或运行时依赖，任一条出现，PR6 都不算完成。
 
 ## 风险与决策
 
@@ -598,3 +604,4 @@ adb -s <pixel-serial> shell 'pm list packages com.google.android.deskclock'
 - **设备测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；按当时的 uid 在 Magisk 超级用户页重新授权，再做界面和 PR2 / PR3 的回归。
 - **测试夹具命令不是产品命令。** `getprop`、恢复亮度 / 音量的命令只在 `androidTest` 里用，不进 `VerifiedCommands`，也不出现在生产代码；`am start -a android.settings.SETTINGS` 已是 `open_settings` 的产品记录，测试复用它，不再算夹具命令。
 - **点击和前台核对是两次 shell 调用。** 中间屏幕可能变化，这是 R4 接受的虚拟触摸边界；点击后的观察负责发现没有变化。执行器不轮询、不缩短等待，也不在失败后换第二条前台命令重试。
+- **`<queries>` 不在 PR6 加。** 包名查询由 PR16 或架构统一处理；PR6 的 `launch_app` 走 root 的 `cmd package resolve-activity` 和 `am start`，不依赖包可见性声明，清单继续保持不加 `<queries>`。

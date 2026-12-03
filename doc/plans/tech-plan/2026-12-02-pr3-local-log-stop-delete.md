@@ -23,7 +23,7 @@ PR3 不引入新的运行时依赖。日志行用平台自带的 `org.json.JSONO
 ## 核心目标
 
 1. 本机操作日志按六字段白名单写入 `files/logs/ops.jsonl`，保留 7 天或 1 MiB，先到先滚。设置页能按行查看和清空日志；未捕获异常在同一文件留下一行 `fail:Uncaught:<类名>`，不写异常 message。
-2. 停止按钮把进程内的停止标志设为 `UserStop`，后续执行器能观察；按下后留下一条 `stop:UserStop` 日志。删除本机数据清掉日志、将来的密钥文件和说法文件，以及 Keystore 别名，其他应用私有文件保持不动。
+2. 停止按钮把进程内的停止标志设为 `UserStop`，后续执行器能观察；按下后留下一条 `stop:UserStop` 日志。删除本机数据清掉日志、将来的密钥文件和说法文件，以及 Keystore 别名；PR8 起加无障碍确认结果，PR16 起加按键说话开关。其他应用私有文件保持不动。
 
 ## 核心设计
 
@@ -31,7 +31,7 @@ PR3 不引入新的运行时依赖。日志行用平台自带的 `org.json.JSONO
 
 PR3 只做本地持久化、停止标志和删除协调。任务引擎、工具执行、模型请求、通知栏停止、无障碍、输入法和前台服务都留在后续 PR。PR3 的应用代码不执行新的 shell 命令；PR2 的 `getenforce` 探针继续按原样运行。
 
-设置页只放本机日志、停止当前任务和删除本机数据。设备状态继续放在主界面的检查清单里，不在设置页重复。已验证说法和已验证应用两行在 PR7 写入说法文件、PR12 写入检查清单的已验证应用后再加。
+设置页只放本机日志、停止当前任务和删除本机数据。设备状态继续放在主界面的检查清单里，不在设置页重复。已验证说法和已验证应用两行在 PR7 写入说法文件、PR11 写入检查清单的已验证应用后再加。
 
 ### 包与文件
 
@@ -53,9 +53,9 @@ PR3 只做本地持久化、停止标志和删除协调。任务引擎、工具�
 | `t` | 总是 | `yyyy-MM-dd'T'HH:mm:ssXXX`，例如 `2026-12-02T19:30:00+08:00` | 是 |
 | `task` | 总是 | 任务序号；PR3 没有任务，写 0，PR7 从 1 起 | 是 |
 | `tool` | 总是 | 工具名；停止行和未捕获行写 `-` | 是，固定 `-` |
-| `arg` | 可选 | 节点的 `node:4`、按键 `home` / `back` / `recents`、已验证包名、亮度或音量整数、`a11y:5` / `ime:5` | 否，PR6、PR7、PR11 产生 |
+| `arg` | 可选 | 节点的 `node:<id>`、按键 `home` / `back` / `recents` / `enter`、已验证包名、亮度或音量整数、`chars:<n>` | 否，PR7、PR13 产生 |
 | `result` | 总是 | `ok`、`stop:<原因>`、`fail:<原因>`；未捕获行是 `fail:Uncaught:<类名>` | 是，只有 stop 和 Uncaught |
-| `ms` | 可选 | 非负毫秒，只写测到的耗时 | 否，PR6、PR7 产生 |
+| `ms` | 可选 | 非负毫秒，只写测到的耗时 | 否，PR7、PR13 产生（含 `model` 行） |
 
 示例：
 
@@ -65,7 +65,7 @@ PR3 只做本地持久化、停止标志和删除协调。任务引擎、工具�
 {"t":"2026-12-02T19:32:00+08:00","task":1,"tool":"tap_node","arg":"node:4","result":"ok","ms":120}
 ```
 
-第三行是 PR6 起的工具行，用来说明同一套字段。PR3 不产生工具行。
+第三行是 PR7 起的工具行，用来说明同一套字段。PR3 不产生工具行。
 
 白名单之外的内容不进入日志：控件正文、XML、截图、shell 的 stdout 和 stderr、`type_text` 正文、异常 message、`reasoning_content`、HTTP 体。`arg` 的每一种写法都由后续 PR 在各自模块内用固定映射生成；`LogRecord` 只有这六个字段，编码器没有写入其他键的入口。
 
@@ -109,7 +109,7 @@ PR3 只定义能生产的 `UserStop`。PR4 到 PR7 在各自的原因开始出�
 - `clear()` 删除 `ops.jsonl` 和残留的 `ops.jsonl.tmp`，保留 `logs` 目录，返回是否成功。设置页的清空按钮调用它；失败时显示「清空未完成。」。
 - `delete()` 先删 `ops.jsonl` 和残留的 `ops.jsonl.tmp`，再删 `logs` 目录本身；目录本来不存在也算成功，返回是否成功。删除本机数据调用它。
 - 读取失败按空日志处理，日志页显示「还没有日志。」；读取失败不写回、不创建文件。写入失败只影响这一行，应用不崩溃，也不改变任何任务结果。日志是可观察性，不参与任务成败判定。
-- `append`、`appendBlocking`、`snapshot`、`prune` 自己捕获 IO 异常，不向调用方抛。`clear`、`delete` 捕获异常并返回 `false`，让设置页和删除协调知道失败。
+- `append`、`appendBlocking`、`snapshot`、`prune` 自己捕获 IO 异常，不向调用方抛。`clear`、`delete` 捕获 `IOException` 和运行时异常（`CancellationException` 重抛），失败返回 `false`，让设置页和删除协调知道失败。
 
 并发：
 
@@ -117,7 +117,7 @@ PR3 只定义能生产的 `UserStop`。PR4 到 PR7 在各自的原因开始出�
 - 未捕获异常走 `appendBlocking()`，在崩溃线程上直接取锁。它用 2 秒的 `tryLock`，拿不到锁就放弃这一行，避免进程退出被日志拖住。`appendBlocking` 只做直接追加，不做整理；崩溃行可以暂时让文件超过 1 MiB，下次启动的 `prune()` 会整理。返回前关闭本次输出流，再调用原来的处理器。
 - 不做内存缓存。每次整理最多读写 1 MiB；常见路径只追加一行。这个文件规模和任务的动作次数下，重写成本可以接受，也避免缓存和崩溃路径各留一份状态。
 
-`LogSink` 是停止控制器和未捕获异常处理器依赖的接口，包含 `suspend fun append(event)` 和 `fun appendBlocking(event)` 两个方法。`OperationLog` 实现这个接口，测试用记录事件的假实现。`snapshot()`、`clear()`、`delete()` 留在具体的 `OperationLog` 上，只给日志页和删除协调使用。`append` 和 `appendBlocking` 捕获 IO 异常后返回；`snapshot()` 返回 `List<String>`；`clear()` 和 `delete()` 返回 `Boolean`。
+`LogSink` 是停止控制器和未捕获异常处理器依赖的接口，包含 `suspend fun append(event)` 和 `fun appendBlocking(event)` 两个方法。`OperationLog` 实现这个接口，测试用记录事件的假实现。`snapshot()`、`clear()`、`delete()` 留在具体的 `OperationLog` 上，只给日志页和删除协调使用。`append` 和 `appendBlocking` 捕获 IO 异常后返回；`snapshot()` 返回 `List<String>`；`clear()` 和 `delete()` 捕获 IO 和运行时异常后返回 `Boolean`。
 
 ### StopController
 
@@ -153,7 +153,7 @@ class StopController(
 - `reason` 是 `StateFlow`，后续执行器读 `reason.value` 或订阅它。`clear()` 留给 PR7 在任务开始时调用；PR3 没有界面入口。
 - 停止标志是进程内状态。旋转屏幕和 Activity 重建保持；force-stop 或进程重启清空。日志文件跨进程保留。
 - PR3 的停止按钮只用 `UserStop`。PR15 的悬浮球启用后再加入 `EmergencyStop`。
-- PR3 不调用 `Shell.close()`。当前没有任务拥有正在执行的命令，PR2 的 `DeviceProbe.check()` 可能正在用同一条 shell；在检查期间关 shell 会把 root 或 SELinux 状态误判成不可用。PR7 的 `TaskEngine.stop()` 负责在调用线程同步 `Shell.close()`，再把终态写入投递到 `task` 调度器。
+- PR3 不调用 `Shell.close()`。当前没有任务拥有正在执行的命令，PR2 的 `DeviceProbe.check()` 可能正在用同一条 shell；在检查期间关 shell 会把 root 或 SELinux 状态误判成不可用。PR7 的 `TaskEngine.stop()` 在调用线程记原因、置标志，把 `Shell.close()` 投到专用 stop 单线程，再把终态写入投递到 `task` 调度器。
 - 停止按钮的界面状态随 `reason` 立即更新，日志行异步追加。PR3 没有任务可停，进程在追加完成前被杀时这一行会丢；停止标志仍然有效。
 - `log.append` 自己吞掉 IO 异常；`request` 的 `launch` 再兜一层其他运行时异常，`CancellationException` 重新抛出，避免 `appScope` 的未捕获处理器结束进程。
 
@@ -199,7 +199,7 @@ object LocalData {
 }
 ```
 
-`KeystoreAliasEraser` 是一个只有一个方法的接口：`fun erase(alias: String): Boolean`。`AndroidKeystoreAliasEraser` 打开 `AndroidKeyStore`，别名不存在时返回 `true`，存在时调用 `deleteEntry` 并复查别名已经消失。PR3 不创建密钥；删除动作现在就能删掉将来 PR12 写入的别名。
+`KeystoreAliasEraser` 是一个只有一个方法的接口：`fun erase(alias: String): Boolean`。`AndroidKeystoreAliasEraser` 打开 `AndroidKeyStore`，别名不存在时返回 `true`，存在时调用 `deleteEntry` 并复查别名已经消失。PR3 不创建密钥；删除动作现在就能删掉将来 PR11 写入的别名。
 
 `LocalDataEraser.eraseAll()` 在 `Dispatchers.IO` 上依次做：
 
@@ -208,9 +208,11 @@ object LocalData {
 3. 删除 `files/skills` 目录，覆盖将来的 `verified_phrases.json`。
 4. 调用 `OperationLog.delete()` 删除 `files/logs` 目录。
 
-每一步都继续执行，异常按该步失败处理；`OperationLog.delete()` 返回 `false` 时也按该步失败处理。最后返回是否全部成功。三个目录都按“先删目录里的内容，再删目录”处理；`secrets` 和 `skills` 里的文件、`logs` 里的 `ops.jsonl` 和 `ops.jsonl.tmp` 都要删掉。目录本来不存在算成功。删除范围只有这三个固定子目录，`files/` 本身和其他文件都不动。测试会放一个无关的 `files/other.txt`，删除后它仍然存在。
+PR11 合并时把第 1、2 步改成先删 `files/secrets`，成功后再删 Keystore 别名；文件删除失败时不删别名。其余步骤和「每一步都继续」的规则不变。
 
-PR12 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建密钥；PR7 必须使用 `LocalData.SKILLS_DIR` 创建说法文件。任何一处换了别名或目录，删除动作就会漏掉对应数据。PR16 的按键说话开关存在 `SharedPreferences`，不在三个固定目录里；PR16 在 `LocalDataEraser.eraseAll()` 里加一步清除 `speech`，恢复默认关闭，不改变 PR3 的目录范围。
+每一步都继续执行，异常按该步失败处理；`OperationLog.delete()` 返回 `false` 时也按该步失败处理。最后返回是否全部成功。PR3 合并时三个目录都按「先删目录里的内容，再删目录」处理；`secrets` 和 `skills` 里的文件、`logs` 里的 `ops.jsonl` 和 `ops.jsonl.tmp` 都要删掉。目录本来不存在算成功。PR3 合并时删除范围是这三个固定子目录；PR8 在 `LocalData` 加 `A11Y_DIR` / `CONFIRMATION_FILE`，并在 `LocalDataEraser` 加删除 `files/a11y`；PR16 在 `LocalDataEraser` 加清 `SharedPreferences` 的 `speech`，恢复默认关闭；最终是四个目录加一个偏好。`files/` 本身和其他文件都不动，删除本机数据只删应用私有文件，不依赖备份开关。测试会放一个无关的 `files/other.txt`，删除后它仍然存在。
+
+PR11 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建密钥；PR7 必须使用 `LocalData.SKILLS_DIR` 创建说法文件。任何一处换了别名或目录，删除动作就会漏掉对应数据。PR16 的按键说话开关存在 `SharedPreferences`，不在四个固定目录里；PR16 按上面的交接清 `speech`。
 
 删除本机数据不卸载应用，不撤销 Magisk 授权，不改 Typeless，不禁用 Scene，不动证书桥和 Play Integrity Fork。删除动作也不清进程内的停止标志；停止标志是内存里的任务状态，不属于本机文件数据。
 
@@ -234,7 +236,7 @@ PR12 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建�
 
 `SettingsActivity` 订阅 `stopController.reason`。原因不为空时停止按钮禁用，状态文字显示原因名。PR3 里停止按钮按下后一直禁用，进程重启才恢复；PR7 在任务开始时调用 `clear()`。
 
-清空日志的确认文案是「将删除全部本机日志，且不能撤销。」删除数据的确认文案是「将删除 API 密钥、本机日志和已验证说法，且不能撤销。不会卸载应用，也不会撤销 Magisk 授权。」两个操作都用平台 `AlertDialog`，不引入 AppCompat。
+清空日志的确认文案是「将删除全部本机日志，且不能撤销。」删除数据的确认文案是「将删除 API 密钥、本机日志、已验证说法、无障碍确认结果（PR8 起）和按键说话开关（PR16 起），且不能撤销。不会卸载应用，也不会撤销 Magisk 授权。」两个操作都用平台 `AlertDialog`，不引入 AppCompat。
 
 `LogActivity` 用「本机日志」标题加一个平台 `ListView`。`onResume` 读取 `OperationLog.snapshot()` 返回的原始行字符串，把行反转成最新在前，交给 `ArrayAdapter`；空列表时 `ListView` 显示「还没有日志。」。每行是原始 JSONL，原样显示，不解析、不补字段。日志页只读，清空按钮在设置页。
 
@@ -263,7 +265,7 @@ PR12 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建�
 ## 关键实现
 
 1. 新建 `task/StopReason.kt`，本 PR 只有 `UserStop(false)`。其余原因随 PR4 到 PR7 的生产者加入。
-2. 新建 `log/LogEvent.kt`、`log/LogSink.kt`、`log/LogLine.kt`、`log/OperationLog.kt`、`log/UncaughtExceptionLogger.kt`。`LogEvent` 先有 `Terminal(task, reason)` 和 `Uncaught(task, exceptionClass)` 两个成员；`LogRecord` 用 `internal`，只含六个字段。`OperationLog` 的 `append`、`appendBlocking`、`snapshot`、`prune` 捕获 IO 异常；`snapshot` 返回 `List<String>`；`clear`、`delete` 返回 `Boolean`。
+2. 新建 `log/LogEvent.kt`、`log/LogSink.kt`、`log/LogLine.kt`、`log/OperationLog.kt`、`log/UncaughtExceptionLogger.kt`。`LogEvent` 先有 `Terminal(task, reason)` 和 `Uncaught(task, exceptionClass)` 两个成员；`LogRecord` 用 `internal`，只含六个字段。`OperationLog` 的 `append`、`appendBlocking`、`snapshot`、`prune` 捕获 IO 异常；`snapshot` 返回 `List<String>`；`clear`、`delete` 捕获 IO 和运行时异常后返回 `Boolean`。
 3. 新建 `task/StopController.kt`，按上面的 `StateFlow`、`compareAndSet`、`request`、`clear` 实现。
 4. 新建 `data/LocalData.kt`、`data/KeystoreAliasEraser.kt`、`data/LocalDataEraser.kt`。`KeystoreAliasEraser` 接口和 `AndroidKeystoreAliasEraser` 实现都放在 `KeystoreAliasEraser.kt` 这一个文件里。
 5. 改 `AutoDroidApp.kt`：`appScope` 保持属性；`operationLog`、`stopController`、`localDataEraser` 改成 `lateinit`，在 `onCreate` 里初始化；安装异常处理器；启动 `prune()` 和 `deviceProbe.check()`。
@@ -273,10 +275,10 @@ PR12 必须使用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR` 创建�
 9. 改 `app/build.gradle.kts`，在 `dependencies` 加 `testImplementation("org.json:json:20240303")`。运行时不加新依赖；Android 自带 `org.json`。
 10. 加 JVM 测试：
     - `log/LogLineTest.kt`：`UserStop` 和 `Uncaught` 各断言一条完整 JSON 字符串；`Terminal` 和 `Uncaught` 的完整字段；`task`、`tool`、`result` 的值；`arg` / `ms` 为空的省略；JSON 解析回来的字段一致。
-    - `log/OperationLogTest.kt`：追加两行；读取顺序；7 天前的行被删（用两个固定时钟，或先按行格式写入 8 天前的行，再用「现在」的时钟追加）；`snapshot()` 写回过滤结果；`snapshot()` 返回原始行字符串；文件不存在时 `snapshot()` 返回空且不创建 `logs` 或 `ops.jsonl`；读取失败时原字节不变；底层写入抛 IO 异常时 `append` 正常返回；接近 1 MiB 的文件追加后不超过上限且保留最新行；第一行时间无法解析时重新整理；`clear()` 删文件并返回 `true`；`delete()` 删目录并返回 `true`，目录不存在也返回 `true`；无关文件不动。
+    - `log/OperationLogTest.kt`：追加两行；读取顺序；7 天前的行被删（用两个固定时钟，或先按行格式写入 8 天前的行，再用「现在」的时钟追加）；`snapshot()` 写回过滤结果；`snapshot()` 返回原始行字符串；文件不存在时 `snapshot()` 返回空且不创建 `logs` 或 `ops.jsonl`；读取失败时原字节不变；底层写入抛 IO 异常时 `append` 正常返回；`clear()` / `delete()` 遇到非 IO 运行时异常时返回 `false`，不向调用方抛；接近 1 MiB 的文件追加后不超过上限且保留最新行；第一行时间无法解析时重新整理；`clear()` 删文件并返回 `true`；`delete()` 删目录并返回 `true`，目录不存在也返回 `true`；无关文件不动。
     - `task/StopControllerTest.kt`：第一次请求返回 `true` 并产生一条 `Terminal`；第二次返回 `false` 且不重复写；`clear()` 后可再次请求；`LogSink.append` 抛 `IOException` 时 `request()` 仍返回 `true`，异常不传播。
     - `log/UncaughtExceptionLoggerTest.kt`：异常 message 含一段构造的界面文字时，日志只有类名；原处理器被调用；日志写入失败（包括 `appendBlocking` 抛 `Throwable`）也继续调用原处理器。
-    - `data/LocalDataEraserTest.kt`：用临时根目录和假的 `KeystoreAliasEraser`；先往 `secrets/api_key.bin`、`skills/verified_phrases.json`、`logs/ops.jsonl` 放文件，删除后三个非空目录都不存在；`other.txt` 保留；别名传给假实现；某一步失败时返回 `false` 且继续删其余目标。
+    - `data/LocalDataEraserTest.kt`：用临时根目录和假的 `KeystoreAliasEraser`；先往 `secrets/api_key.bin`、`skills/verified_phrases.json`、`logs/ops.jsonl` 放文件，删除后三个非空目录都不存在；`other.txt` 保留；别名传给假实现；某一步失败时返回 `false` 且继续删其余目标；某一步抛非 IO 运行时异常时也按该步失败处理并继续。
 11. 加设备测试 `data/AndroidKeystoreAliasEraserTest.kt`：在 `AndroidKeyStore` 里生成一个测试别名的 AES 密钥，确认别名存在，调用 `erase` 后不存在，再调用一次仍返回 `true`。测试不碰生产别名。
 12. 构建、跑 JVM 测试和设备测试，按下面的验证表检查。
 
@@ -324,7 +326,7 @@ app/src/androidTest/java/com/autodroid/assistant/
 ### 条件
 
 - Pixel 8（shiba）已连接，系统 `CP3A.261005.005`，SDK 37，SELinux `Enforcing`。
-- `com.autodroid.assistant` 已安装并授权。重装后 uid 可能变化，按当时的 uid 在 Magisk 超级用户页重新授权。
+- `com.autodroid.assistant` 已安装并授权。重装后 uid 可能变化，先 `dumpsys package ... | grep userId=` 记录 uid；优先在 Magisk 超级用户页授权，若本机直接拒绝新的 su 请求（没有弹窗），按执行记录用 `magisk --sqlite` 写入 `uid=<uid>|policy=2`，再用一条只读 su 命令确认。
 - JDK 17、SDK Platform 37.0、Gradle wrapper 9.3.1、AGP 9.1.1。
 - 使用 debug APK，`run-as` 可读应用私有目录。
 - `connectedDebugAndroidTest` 结束后 Gradle 会卸载应用。检查表分两段：第一段跑构建、JVM 测试、安装包检查和设备测试；第二段从重新安装和按当时 uid 授权开始，再做界面和日志检查。
@@ -344,19 +346,18 @@ app/src/androidTest/java/com/autodroid/assistant/
 
 #### 第二段：重装后的设备验收
 
-先执行 `adb install -r` 重装，按当时 uid 在 Magisk 超级用户页重新授权，再做下面的检查。
+先执行 `adb install -r` 重装，按当时的 uid 授权：优先走 Magisk 超级用户页，本机拒绝新 su 弹窗时用 `magisk --sqlite` 写入 `uid=<uid>|policy=2`，再用一条只读 su 命令确认；然后做下面的检查。
 
 | 检查 | 操作 | 预期 |
 | --- | --- | --- |
 | 启动与回归 | 重装后打开应用 | 主界面仍显示 root「可用」、SELinux「Enforcing」；底部出现「设置」按钮；没有崩溃 |
-| 停止按钮 | 设置 → 停止当前任务 | 状态变为「已请求停止：UserStop。」；按钮禁用；主界面和设置页都没有新崩溃 |
-| 停止日志 | 先清空日志，再按停止，等 1 秒；执行 `adb shell run-as com.autodroid.assistant cat files/logs/ops.jsonl` | 恰好一行 `stop:UserStop`；`task` 为 0，`tool` 为 `-`，没有 `arg` 和 `ms`；`t` 是带偏移的秒级时间 |
+| 停止日志（第一次停止） | 设置 → 清空日志 → 确认，再按「停止当前任务」，等 1 秒；执行 `adb shell run-as com.autodroid.assistant cat files/logs/ops.jsonl` | 状态变为「已请求停止：UserStop。」；停止按钮禁用；恰好一行 `stop:UserStop`；`task` 为 0，`tool` 为 `-`，没有 `arg` 和 `ms`；`t` 是带偏移的秒级时间；没有崩溃 |
 | 重复停止 | 再次点击停止（按钮已禁用）；回到主界面再进设置 | 日志仍是一行；状态仍是 `UserStop`；按钮仍禁用 |
 | 旋转 | 在设置页旋转屏幕 | 状态和按钮禁用状态保持；日志文件不变 |
 | 进程重启 | `am force-stop` 后重新打开 | 设置页状态回到「没有正在执行的任务。」，按钮可用；日志行仍在 |
 | 日志页 | 设置 → 查看日志 | 显示原始 JSONL，最新在前；字段只有 `t`、`task`、`tool`、`result`；空文件显示「还没有日志。」 |
 | 清空日志 | 设置 → 清空日志 → 确认 | 状态「日志已清空。」；`files/logs/ops.jsonl` 不存在；日志页空 |
-| 删除数据 | 用 `run-as` 建 `files/secrets/api_key.bin`、`files/skills/verified_phrases.json`、`files/other.txt`，保留一条日志；设置 → 删除本机数据 → 确认 | 状态「本机数据已删除。」；`files/logs`、`files/secrets`、`files/skills` 都不存在；`files/other.txt` 仍在；日志页空 |
+| 删除数据 | 进程重启后按钮已恢复；再按一次停止生成一条日志（停止标志会再次置 `UserStop`）。用 `run-as` 建 `files/secrets/api_key.bin`、`files/skills/verified_phrases.json`、`files/other.txt`，先 `ls -l` 确认三个夹具；设置 → 删除本机数据 → 确认 | 状态「本机数据已删除。」；`files/logs`、`files/secrets`、`files/skills` 都不存在；`files/other.txt` 仍在；日志页空 |
 | 未捕获异常 | 启动应用后 `adb shell am crash com.autodroid.assistant` | 日志多一行 `fail:Uncaught:<类名>`；行里没有异常 message 或界面文字；应用按系统默认处理器退出 |
 | 字段白名单 | 把 `ops.jsonl` 拉到本机，逐行 `json.loads` 检查键集合 | 每行的键都在 `t`、`task`、`tool`、`arg`、`result`、`ms` 之内；没有控件正文、XML、stdout 或 stderr |
 | 无关写入 | 检查应用私有目录和 `logcat` | 应用只写 `files/logs/ops.jsonl` 和整理时的临时文件；没有写到共享存储；没有日志上传 |
@@ -381,9 +382,10 @@ adb -s <pixel-serial> shell run-as com.autodroid.assistant cat files/logs/ops.js
 adb -s <pixel-serial> shell run-as com.autodroid.assistant ls -R files
 
 adb -s <pixel-serial> shell run-as com.autodroid.assistant mkdir -p files/secrets files/skills
-adb -s <pixel-serial> shell run-as com.autodroid.assistant sh -c 'echo test > files/secrets/api_key.bin'
-adb -s <pixel-serial> shell run-as com.autodroid.assistant sh -c 'echo test > files/skills/verified_phrases.json'
-adb -s <pixel-serial> shell run-as com.autodroid.assistant sh -c 'echo keep > files/other.txt'
+adb -s <pixel-serial> shell "run-as com.autodroid.assistant sh -c 'echo test > files/secrets/api_key.bin'"
+adb -s <pixel-serial> shell "run-as com.autodroid.assistant sh -c 'echo test > files/skills/verified_phrases.json'"
+adb -s <pixel-serial> shell "run-as com.autodroid.assistant sh -c 'echo keep > files/other.txt'"
+adb -s <pixel-serial> shell run-as com.autodroid.assistant ls -l files/secrets/api_key.bin files/skills/verified_phrases.json files/other.txt
 
 adb -s <pixel-serial> shell am crash com.autodroid.assistant
 ```
@@ -405,24 +407,25 @@ PY
 
 ### 失败判定
 
-构建或 JVM 测试失败、运行时多出 `org.json:json`、清单出现新权限或额外组件、停止按钮没有设置停止标志、重复停止写出第二行日志、停止行不是 `stop:UserStop`、旋转丢失停止标志、force-stop 后停止标志仍在、日志跨进程丢失、7 天或 1 MiB 规则不成立、日志行出现六字段之外的键、日志包含控件正文或异常 message、日志 IO 失败导致进程崩溃、读取失败后 `ops.jsonl` 被清空或重新创建、清空或删除失败却显示成功、删除后三个目录仍有残留、无关文件被删、Keystore 测试失败、PR2 的 root 或 SELinux 状态回归，任一条出现，PR3 都不算完成。
+构建或 JVM 测试失败、运行时多出 `org.json:json`、清单出现新权限或额外组件、停止按钮没有设置停止标志、重复停止写出第二行日志、停止行不是 `stop:UserStop`、旋转丢失停止标志、force-stop 后停止标志仍在、日志跨进程丢失、7 天或 1 MiB 规则不成立、日志行出现六字段之外的键、日志包含控件正文或异常 message、日志 IO 失败导致进程崩溃、读取失败后 `ops.jsonl` 被清空或重新创建、清空或删除失败却显示成功、删除后 `files/logs`、`files/secrets`、`files/skills` 仍有残留（PR8 起还包括 `files/a11y`，PR16 起还包括按键说话开关未清除）、无关文件被删、Keystore 测试失败、PR2 的 root 或 SELinux 状态回归，任一条出现，PR3 都不算完成。
 
 ## 风险与决策
 
-- **停止标志与 shell。** PR3 的停止按钮只设置停止标志，不调用 `Shell.close()`。当前没有任务拥有命令，PR2 的探针可能正在用同一条 shell；在检查期间关 shell 会把 root 或 SELinux 误判成不可用。PR7 的 `TaskEngine.stop()` 负责在调用线程同步关 shell，并接上同一个 `StopController`。这条边界来自 PR3 的「停止按钮作用于标志本身」。
-- **停止后的 shell 状态。** PR3 的停止按钮不调用 `Shell.close()`，这条由代码审查确认。PR3 没有再次触发 `DeviceProbe.check()` 的入口，停止后主界面的 root/SELinux 仍是启动时的结果，不能用来判断当前 shell 是否仍存活；shell 生命周期在 PR7 的任务停止测试里覆盖。
+- **停止标志与 shell。** PR3 的停止按钮只设置停止标志，不调用 `Shell.close()`。当前没有任务拥有命令，PR2 的探针可能正在用同一条 shell；在检查期间关 shell 会把 root 或 SELinux 误判成不可用。PR7 的 `TaskEngine.stop()` 在调用线程记原因、置标志，把 `Shell.close()` 投到专用 stop 单线程，并接上同一个 `StopController`。这条边界来自 PR3 的「停止按钮作用于标志本身」。
+- **停止后的 shell 状态。** PR3 的停止按钮不调用 `Shell.close()`，这条由代码审查确认。PR3 的停止按钮不触发 `DeviceProbe.check()`，停止后主界面的 root/SELinux 仍是上一次检查的结果，不能用来判断当前 shell 是否仍存活；shell 生命周期在 PR7 的任务停止测试里覆盖。
 - **任务序号 0。** PR3 没有任务，停止行和未捕获行写 `task: 0`。PR7 从 1 开始编号，任务开始时调用 `clear()`；有任务时的未捕获行读当前任务序号。日志页不解释这个数，原样显示。
 - **停止原因只放本 PR 能生产的值。** PR3 只有 `UserStop`。PR4 到 PR7 加入各自原因时只填 `isFailure`；PR7 的 `TrailingObservationFailed` 需要把底层原因接进 `result`，到那时改拼接，不新增字段。这样本 PR 不维护没有生产者的枚举成员，也不和架构的停止原因表形成第二份需要同步的清单。
-- **Keystore 别名和目录是跨 PR 契约。** PR12 必须用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR`，PR7 必须用 `LocalData.SKILLS_DIR`。任何一处换名，删除本机数据都会漏掉对应数据。PR3 的删除器只认这三个固定目录，不扫描整个 `files/`。
+- **Keystore 别名和目录是跨 PR 契约。** PR11 必须用 `LocalData.KEYSTORE_ALIAS` 和 `LocalData.SECRETS_DIR`，PR7 必须用 `LocalData.SKILLS_DIR`。任何一处换名，删除本机数据都会漏掉对应数据。PR3 的删除器合并时只认这三个固定目录，不扫描整个 `files/`；PR8 加 `files/a11y`，PR16 加 `speech` 偏好，最终是四个目录加一个偏好。
 - **日志页原样显示 JSONL。** 每行只有六个字段，显示原始行就能保证不补字段、不泄漏额外内容。日志页用 `ListView`，1 MiB 上限下不需要把整份日志塞进一个 `TextView`。
-- **日志写入失败不改变任务结果。** 日志是可观察性，不是任务门。`append`、`appendBlocking`、`snapshot`、`prune` 捕获 IO 异常后返回，停止按钮和启动探针不因日志失败崩溃；`clear`、`delete` 返回 `Boolean`，删除协调和设置页据此显示失败。写入失败时这一行丢失，下一次追加继续；停止标志、删除结果和 PR2 的探针状态都不受日志 IO 影响。
+- **日志写入失败不改变任务结果。** 日志是可观察性，不是任务门。`append`、`appendBlocking`、`snapshot`、`prune` 捕获 IO 异常后返回，停止按钮和启动探针不因日志失败崩溃；`clear`、`delete` 捕获 IO 和运行时异常后返回 `Boolean`，删除协调和设置页据此显示失败。写入失败时这一行丢失，下一次追加继续；停止标志、删除结果和 PR2 的探针状态都不受日志 IO 影响。
+- **`clear` / `delete` 的异常范围是已合并后的补丁。** 已提交的 `OperationLog.clear` / `delete` 与 `LocalDataEraser.deleteTree`（`791bafa`）只捕获 `IOException`；本 Plan 要求扩到运行时异常并返回 `false`，`OperationLogTest` 和 `LocalDataEraserTest` 各补非 IO 异常用例。按本 Plan 验收前先补这处。
 - **崩溃路径是尽力而为。** `appendBlocking` 用 2 秒 `tryLock`，拿不到锁就放弃；拿不到锁或写入失败都继续调用原处理器。崩溃路径只直接追加，不做整理。日志里只有异常类名，没有 message 和堆栈。
 - **停止日志是异步投递。** 停止标志和界面先更新，日志行随后写入；PR3 没有任务，进程在写入前被杀时这一行会丢。PR7 接管停止入口后，任务里的停止行按任务序号写；PR3 的 `task: 0` 行只属于当前这个没有任务的设置页。
 - **删除动作与 Activity 生命周期。** 清空和删除从设置页的协程启动；旋转会取消未完成的协程，用户再次点击可以重试。删除动作是幂等的，重复执行不会扩大范围。
 - **删除数据与运行中的任务。** PR3 没有任务；PR7 接入后需要决定任务运行期间是否禁用删除，或先停止再删。这个决定不在 PR3 里提前写死。
 - **`filesDir` 不能在属性初始化阶段读取。** `Application` 的属性初始化发生在 `attachBaseContext` 之前；`operationLog`、`stopController`、`localDataEraser` 放在 `onCreate` 里用 `lateinit` 建，避免启动时拿不到 `filesDir`。
 - **测试依赖版本。** `org.json:json:20240303` 已在 Maven Central 确认存在。如果构建环境解析不到，记录实际错误并换成可用的版本，不改运行时依赖。
-- **设备测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；重新安装后按当时的 uid 在 Magisk 超级用户页授权，再跑界面检查。
+- **设备测试会卸载应用。** `connectedDebugAndroidTest` 结束后包被卸载，重装后 uid 可能变化；重新安装后按当时的 uid 授权：优先走 Magisk 超级用户页，本机拒绝新 su 弹窗时用 `magisk --sqlite` 写入 `uid=<uid>|policy=2`，再跑界面检查。
 
 交付位置：`doc/plans/tech-plan/2026-12-02-pr3-local-log-stop-delete.md`。本地稿，尚未提交。
 

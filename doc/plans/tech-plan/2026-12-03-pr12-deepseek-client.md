@@ -61,8 +61,8 @@ PR12 不改 `AutoDroidApp`。`DeepSeekClient` 由 PR13 在进程里建一个，�
 | --- | --- | --- |
 | `model/ChatMessage.kt` | `ChatRole`、`ChatMessage`、`ToolCall` | 请求和响应的消息模型 |
 | `model/ModelException.kt` | `ModelException` | 只带 `StopReason` 的失败信号 |
-| `model/HttpTransport.kt` | `HttpRequest`、`HttpResponse`、`HttpTransport` | 一次 HTTP 请求的抽象 |
-| `model/HttpURLConnectionTransport.kt` | `HttpURLConnectionTransport` | 平台 `HttpURLConnection` 实现 |
+| `model/HttpTransport.kt` | `internal` 的 `HttpRequest`、`HttpResponse`、`HttpTransport` | 一次 HTTP 请求的抽象 |
+| `model/HttpURLConnectionTransport.kt` | `internal` 的 `HttpURLConnectionTransport` | 平台 `HttpURLConnection` 实现 |
 | `model/ToolDefinitions.kt` | `ToolDefinition`、`ToolDefinitions` | 八个工具的 JSON Schema，单一来源 |
 | `model/DeepSeekHistory.kt` | `DeepSeekHistory`、`SYSTEM_PROMPT` | 系统提示和首轮四条消息 |
 | `model/DeepSeekRequest.kt` | `DeepSeekRequest` | 消息历史和工具定义编码成请求体 |
@@ -86,7 +86,7 @@ app/src/test/java/com/autodroid/assistant/model/
 └── FakeHttpURLConnection.kt
 ```
 
-`DeepSeekRequest`、`DeepSeekResponse`、`ToolDefinitions` 用 `internal`，测试和同模块的 PR13 都能读；对外只暴露 `DeepSeekClient`、`DeepSeekHistory`、`ChatMessage`、`ToolCall`、`ModelException`。
+`DeepSeekRequest`、`DeepSeekResponse`、`ToolDefinitions` 用 `internal`，测试和同模块的 PR13 都能读。`DeepSeekClient` 的公开构造只保留 `loadApiKey`；`newTransport` / `ioDispatcher` 的测试注入放在 `internal` 次构造函数，`HttpRequest`、`HttpResponse`、`HttpTransport` 也是 `internal`。这样对外只暴露 `DeepSeekClient`、`DeepSeekHistory`、`ChatMessage`、`ToolCall`、`ModelException`；同模块的 PR13 生产代码用公开构造，PR13 的 JVM 测试用 `internal` 次构造和 `FakeHttpTransport`，不另写第二份。
 
 ### 请求构造
 
@@ -170,7 +170,7 @@ object DeepSeekHistory {
 
 ### 工具定义
 
-八个工具的 JSON Schema 放在 `model/ToolDefinitions.kt`，由 PR12 定义，PR13 的 `tool` 包直接消费。理由：schema 是请求协议的一部分，PR12 必须能单独编译和测试；网关负责执行和语义校验，不负责再写一份工具名和参数形状。PR13 不再维护第二份工具名列表，参数校验按同一份 schema 的约束实现；两边不一致是 PR13 的测试项。
+八个工具的 JSON Schema 放在 `model/ToolDefinitions.kt`，由 PR12 定义，PR13 的 `tool` 包直接消费。理由：schema 是请求协议的一部分，PR12 必须能单独编译和测试；网关负责执行和语义校验，不负责再写一份工具名和参数形状。PR13 不再维护第二份工具名列表，参数校验按同一份 schema 的约束实现；schema 是模型提示，PR13 网关另有运行时约束：`get_screen` 接受 `{}`、空串和纯空白并归一化成 `{}`，`launch_app` 拒绝空串。两边不一致是 PR13 的测试项。
 
 每个定义形如：
 
@@ -191,16 +191,16 @@ object DeepSeekHistory {
 
 | 工具 | `properties` | `required` | `description` 只复述架构表 |
 | --- | --- | --- | --- |
-| `get_screen` | 无，`{"type":"object","properties":{}}` | 无 | 重新读取屏幕，返回带编号的节点列表 |
+| `get_screen` | 无，`{"type":"object","properties":{}}` | 无 | 无参数，`arguments` 用 `{}`；重新读取屏幕，返回带编号的节点列表 |
 | `tap_node` | `id`：integer，`minimum` 1 | `id` | 点击当前观察里编号对应的节点；编号只对最近一次 `get_screen` 有效 |
 | `type_text` | `id`：integer，`minimum` 1；`text`：string | `id`、`text` | 向当前观察里可编辑的编号写入文字；空字符串表示清空 |
 | `press_key` | `key`：string，`enum` 为 `home`、`back`、`recents`、`enter` | `key` | 按 home、back、recents 或 enter |
-| `launch_app` | `package`：string | `package` | 启动已验证应用列表里的包 |
+| `launch_app` | `package`：string，`minLength` 1 | `package` | 启动已验证应用列表里的包 |
 | `set_brightness` | `value`：integer，`minimum` 0，`maximum` 100 | `value` | 把屏幕亮度设为 0–100；自动亮度开启时不写 |
 | `set_volume` | `value`：integer | `value` | 把媒体音量设为当前范围内的整数 |
 | `done` | `summary`：string，`maxLength` 80 | 无 | 结束任务，可带不超过 80 个汉字的摘要 |
 
-- 描述只写工具做什么和参数约束，不写示例、不写「你可以」、不提架构表以外的能力。参数的具体语义（编号是否过期、包是否在已验证列表、亮度自动模式、音量范围）仍以架构「工具与模型协议」为准，PR13 校验；PR12 只把同样的约束写进 schema 让模型看到。
+- 描述只写工具做什么和参数约束，不写示例、不写「你可以」、不提架构表以外的能力。参数的具体语义（编号是否过期、包是否在已验证列表、亮度自动模式、音量范围）仍以架构「工具与模型协议」为准，PR13 校验；PR12 只把同样的约束写进 schema 让模型看到。`get_screen` 的「无参数，arguments 用 `{}`」既是描述也是 PR13 归一化空串的依据。
 - schema 不写 `additionalProperties`，也不写 `strict`。模型多给的参数由 PR13 的网关拒绝并回错误文本，不走 HTTP 400。
 - `done.summary` 的 80 是 schema 提示；真正的长度检查仍在 PR13。`set_volume` 不写死上下限，schema 只有 integer，范围由 PR13 运行时读取。
 - 客户端不按 `ToolDefinitions.names` 拒绝未知工具名。未知名字仍作为一条 `ToolCall` 返回，由 PR13 的网关按「未知工具不执行，错误文本回传一次」处理。
@@ -268,7 +268,7 @@ data class ChatMessage(
 ### 传输、超时与取消
 
 ```kotlin
-data class HttpRequest(
+internal data class HttpRequest(
     val url: String,
     val headers: Map<String, String>,
     val body: ByteArray,
@@ -276,25 +276,35 @@ data class HttpRequest(
     val readTimeoutMs: Int,
 )
 
-data class HttpResponse(
+internal data class HttpResponse(
     val statusCode: Int,
     val body: String,
 )
 
-interface HttpTransport {
+internal interface HttpTransport {
     fun execute(request: HttpRequest): HttpResponse
     fun cancel()
 }
 
-class HttpURLConnectionTransport(
+internal class HttpURLConnectionTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : HttpTransport
 
 class DeepSeekClient(
     private val loadApiKey: suspend () -> ByteArray?,
-    private val newTransport: () -> HttpTransport = { HttpURLConnectionTransport() },
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private var newTransport: () -> HttpTransport = { HttpURLConnectionTransport() }
+    private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    internal constructor(
+        loadApiKey: suspend () -> ByteArray?,
+        newTransport: () -> HttpTransport,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(loadApiKey) {
+        this.newTransport = newTransport
+        this.ioDispatcher = ioDispatcher
+    }
+
     suspend fun complete(history: List<ChatMessage>): ChatMessage
     fun cancel()
 }
@@ -314,13 +324,13 @@ class DeepSeekClient(
 `cancel()` 的实现：
 
 - `DeepSeekClient` 为每次请求建一个 `ActiveRequest`，里面有 `AtomicBoolean cancelled` 和一个 `HttpTransport`；`active` 是 `AtomicReference<ActiveRequest?>`。
-- `cancel()` 取当前 `ActiveRequest`，把 `cancelled` 置真，再调用 `transport.cancel()`。没有当前请求时什么也不做；重复调用无副作用；不读响应、不 join、不重试、不抛异常。它可以从主线程调用。
+- `cancel()` 取当前 `ActiveRequest`，把 `cancelled` 置真，再调用 `transport.cancel()`。没有当前请求时什么也不做；重复调用无副作用；不读响应、不 join、不重试、不抛异常。PR13 在专用 `stop` 单线程调用 `cancel()`，主线程不直接调用；`cancel()` 自身可能短暂阻塞在 `disconnect()`，线程隔离由 PR13 负责。
 - `HttpURLConnectionTransport.cancel()` 把取消标志置真，对当前连接调用 `disconnect()`。连接还没建立时只置标志；`execute` 会在写请求体之前看到它。`disconnect()` 自身的异常被忽略，读线程最终由 socket 错误或超时结束。
 - 取消发生在读响应体期间时，`disconnect()` 让读失败，`execute` 抛 `IOException`，客户端映射 `ModelTransport`；不会解析或返回半截消息。客户端在 `execute` 返回后、解析前再看一次取消标志，已取消就抛 `ModelTransport`，不解析。取消发生在最后一次检查之后、`complete` 返回之前时，客户端可能仍返回一条完整消息；PR13 在写终态前先看 `StopController`，会丢弃这次结果。这个窗口不改变「停止不执行」的结论，因为执行入口在 PR13。
 - 协程的 `CancellationException` 不是停止路径：它原样向外抛，不映射成 `ModelTransport`。停止只用 `cancel()`，不用取消协程。
 - 同一个 `DeepSeekClient` 一次只跑一个 `complete`。PR13 的任务循环串行调用；并发调用不在本 PR 的支持范围，`active` 只保证取消最后开始的那一次。
 - 如果 `complete` 还在 dispatcher 队列里、尚未建出 `ActiveRequest`，`cancel()` 看不到它。PR13 必须在调用 `complete` 之前看 `StopController`，并在返回后丢弃已经停止的结果；PR12 不引入跨请求的取消标志，避免下一次任务还被上一次的停止影响。
-- `cancel()` 直接调用 `disconnect()`，不新开线程。PR13 的设备停止测试要记录主线程返回时间；如果这个调用在本机阻塞，再把 `disconnect()` 投到 PR7 的 `stop` 单线程，接口不变。
+- `cancel()` 直接调用 `disconnect()`，不新开线程。PR13 已经把 `DeepSeekClient.cancel()` 投到专用 `stop` 单线程；设备测试断言主线程立即返回、任务在停止预算内进入终态。如果 `disconnect()` 在设备上阻塞，线程隔离已经存在，不改接口。
 
 超时：
 
@@ -345,15 +355,17 @@ class ModelException(val reason: StopReason) : Exception(reason.name)
 | 200，JSON 或字段不合法 | `ModelException(ModelTransport)` | 没有拿到可用的 assistant 消息 |
 | 400 | `ModelException(ModelRejected)` | 不解析错误 body，不改写历史再发 |
 | 401、403、404、409、429、5xx | `ModelException(ModelTransport)` | 架构只把 400 单列 |
+| 其他所有非 200（含 402、408、413、422） | `ModelException(ModelTransport)` | 兜底同上；422 虽是 Invalid Parameters，但架构只把 400 归 `ModelRejected`，本 PR 不扩展 |
 | 3xx | `ModelException(ModelTransport)` | 不跟随重定向，避免把 Authorization 带去别的主机 |
 | 连接失败、DNS、TLS、读写超时、socket 断开 | `ModelException(ModelTransport)` | 包括 `SocketTimeoutException`、`UnknownHostException`、`IOException` |
 | 密钥为 null 或空数组 | `ModelException(ApiKeyMissing)` | 不发请求；PR13 按停止原因处理 |
 | 取消后读失败 | `ModelException(ModelTransport)` | 调用方先看停止标志，丢弃这次结果 |
 | 协程 `CancellationException` | 原样抛出 | 不映射成网络失败 |
 
-- 每次 `complete` 只调用一次 `execute`。400 不重试，429 不读 `Retry-After`，5xx 不重试，超时不重试，响应不合法也不重试。没有退避、没有第二次「修复请求」，也没有把丢掉的字段补上再发。
+- 每次 `complete` 只调用一次 `execute`。400 不重试，429 不读 `Retry-After`，5xx 不重试，超时不重试，响应不合法也不重试。没有退避、没有第二次「修复请求」，也没有把丢掉的字段补上再发。422 不并入 `ModelRejected`；如果 Owner 要改这个归属，先改架构的「停止原因」表，再改这里的映射。
 - 客户端只把 `IOException` 映射成 `ModelTransport`；`DeepSeekResponse` 抛出的 `ModelException` 原样往外抛；其他运行时异常是编程错误，不伪装成网络失败。`HttpURLConnectionTransport` 已经把非法的请求头值转成 `IOException`。
 - `loadApiKey` 按 PR11 的契约只返回 `ByteArray?` 或 null，不抛异常；如果它抛，原样传播，不映射成 `ModelTransport`。
+- `newTransport` 抛 `IOException` 时按 `ModelTransport` 收口；抛其他运行时异常原样传播。两条路径都在 `finally` 清零密钥数组，不把密钥拼进异常 message。
 - `ModelRejected` 和 `ModelTransport` 的 `isFailure` 都是真。`ApiKeyMissing` 是停止，不是失败；它由 PR7 定义，PR12 只复用。
 - `ToolCallCount` 不在本 PR 生产：客户端不抛它，也不执行 0 个或多个调用。PR13 拿到 `ChatMessage` 后检查 `toolCalls.size`，不是 1 就停止。
 - 客户端不写 `TaskState`、不写日志、不增加 `RequestLimit` 计数。PR13 每调用一次 `complete` 记一次请求；非法参数回传文本也占一次，这都在 PR13 的循环里。
@@ -363,8 +375,10 @@ class ModelException(val reason: StopReason) : Exception(reason.name)
 - PR13 在第一次观察通过安全闸之后调用 `DeepSeekHistory.initialMessages(phrase, screenText)`，把返回的四条消息交给 `complete`。`screenText` 由 PR13 从允许的观察生成；PR12 不接触观察和安全闸。
 - `complete` 返回一条 assistant `ChatMessage`。PR13 检查 `toolCalls.size == 1`，再交给工具网关；不是 1 就停 `ToolCallCount`。
 - PR13 把返回的 assistant 消息原样接进历史，再追加对应的 tool 消息；`reasoning_content` 非 null 就带着，null 就不写。PR12 不替调用方拼下一轮历史。
-- 停止路径调用 `DeepSeekClient.cancel()`，然后按 PR7 的顺序写终态。`complete` 因取消抛出的 `ModelException(ModelTransport)` 必须被丢弃，终态是 `UserStop` 或 `EmergencyStop`，不是 `ModelTransport`。
+- 停止路径在 PR13 的专用 `stop` 单线程调用 `DeepSeekClient.cancel()`，然后按 PR7 的顺序写终态。`complete` 因取消抛出的 `ModelException(ModelTransport)` 必须被丢弃，终态是 `UserStop` 或 `EmergencyStop`，不是 `ModelTransport`。
 - PR13 负责在一次请求前后计时并把毫秒写进本机日志；PR12 不新增 `LogEvent`，也不写 `ms`。操作日志的字段白名单仍是 PR3 的六个字段，HTTP body、头、密钥和 `reasoning_content` 都不进日志。
+
+密钥归属：PR12 只消费 PR11 的 `ApiKeyStore.load()` / `ApiKeyState`；不实现密钥的保存、读取、清除，不碰 Keystore、`files/secrets` 或备份规则。PR11 的密钥检查由 PR13 的云端入口接入，PR12 不在 `TaskEngine` 或界面上新增入口。
 
 ## 关键实现
 
@@ -374,14 +388,14 @@ class ModelException(val reason: StopReason) : Exception(reason.name)
 4. 改 `task/StopReason.kt`：加 `ModelRejected(true)`、`ModelTransport(true)`，各带一行 KDoc；`ApiKeyMissing` 由 PR7 提供，不重复加。
 5. 新建 `model/ChatMessage.kt`：`ChatRole`、`ToolCall`、`ChatMessage`。字段和线上键名按「消息模型」。
 6. 新建 `model/ModelException.kt`：只保留 `reason`，不设 cause。
-7. 新建 `model/HttpTransport.kt`：`HttpRequest`、`HttpResponse`、`HttpTransport`。接口只有 `execute` 和 `cancel`。
-8. 新建 `model/HttpURLConnectionTransport.kt`：构造参数 `openConnection` 默认用 `URL.openConnection()`，按「传输、超时与取消」的顺序实现；`cancel()` 置标志并断开当前连接；`finally` 总是 `disconnect()`。
+7. 新建 `model/HttpTransport.kt`：`internal data class HttpRequest`、`internal data class HttpResponse`、`internal interface HttpTransport`。接口只有 `execute` 和 `cancel`。
+8. 新建 `model/HttpURLConnectionTransport.kt`：`internal class HttpURLConnectionTransport`，构造参数 `openConnection` 默认用 `URL.openConnection()`，按「传输、超时与取消」的顺序实现；`cancel()` 置标志并断开当前连接；`finally` 总是 `disconnect()`。
 9. 新建 `model/ToolDefinitions.kt`：八个 `ToolDefinition`，名称、描述、JSON Schema 按「工具定义」。`all` 是唯一清单，`names` 从 `all` 派生，不另写一份。
 10. 新建 `model/DeepSeekHistory.kt`：`SYSTEM_PROMPT`、`SEED_TOOL_CALL_ID`、`initialMessages(phrase, screenText)`。系统提示逐字复制架构文本；seed 的 `argumentsJson` 是 `"{}"`。
 11. 新建 `model/DeepSeekRequest.kt`：`encode(history)` 构造五个顶层键，消息按角色序列化，`tools` 来自 `ToolDefinitions.all`。不在这里做参数校验或历史修复。
 12. 新建 `model/DeepSeekResponse.kt`：`parse(body)` 按「响应解析」返回 `ChatMessage`；不合法抛 `ModelException(ModelTransport)`；不解析 `arguments`。
 13. 新建 `model/DeepSeekClient.kt`：
-    - 构造参数 `loadApiKey`、`newTransport`（默认 `{ HttpURLConnectionTransport() }`）、`ioDispatcher`（默认 `Dispatchers.IO`）；
+    - 公开构造只有 `loadApiKey`；`internal` 次构造函数接受 `newTransport`（默认 `{ HttpURLConnectionTransport() }`）和 `ioDispatcher`（默认 `Dispatchers.IO`），供同模块测试和 PR13 的 JVM 测试注入；
     - `complete(history)` 在 `ioDispatcher` 上先建 `ActiveRequest` 并设为 active，再取密钥、组装 `HttpRequest`、调用 `execute`、按状态映射、返回解析结果；
     - `cancel()` 按「传输、超时与取消」操作当前 `ActiveRequest`，不抛异常；
     - 每次 `complete` 只调用一次 `execute`，没有循环和重试。
@@ -417,7 +431,7 @@ app/src/main/java/com/autodroid/assistant/
 - JDK 17、SDK Platform 37.0、Gradle wrapper 9.3.1、AGP 9.1.1；`./gradlew :app:testDebugUnitTest` 可跑。
 - 开发机可访问 `https://api.deepseek.com`；真实 spike 的密钥只从环境变量读，不写进仓库、测试文件或本 Plan。
 - Pixel 8 已连接，用于安装、启动和清单检查；网络请求本身由 JVM 测试和 spike 覆盖。
-- 没有真实密钥时，`DeepSeekSpikeTest` 被跳过，其余 JVM 测试必须全绿。
+- 没有真实密钥时，`DeepSeekSpikeTest` 可以跳过以保持 CI 绿，但 PR12 不能标记完成或合并；执行记录必须写「spike 未执行」，并交 Owner 决定是否阻塞 PR13。
 
 ### 实施前 spike
 
@@ -448,25 +462,25 @@ rm -f /tmp/pr12-spike.curl
 | 记录项 | 怎么取 | 写到哪里 |
 | --- | --- | --- |
 | HTTP 状态 | `curl -w` 的第一个数 | 实施后追加的执行记录 |
-| 往返耗时 | `curl -w` 的第二个数，毫秒 | 同上；只作 spike 记录，不是 PR14 的工作日往返指标 |
+| 往返耗时 | `curl -w` 的第二个数 `time_total`，单位是秒；记录时注明秒，不要写成毫秒（需要毫秒时把秒值 ×1000 后另标） | 同上；只作 spike 记录，不是 PR14 的工作日往返指标 |
 | `tool_calls` 数量 | 响应 `choices[0].message.tool_calls` 的长度 | 同上 |
 | 工具名和 `arguments` 是否是字符串 | 响应里的 `function.name`、`function.arguments` | 同上；只记形状，不抄参数正文 |
 | `reasoning_content` | 有 / 无；有就记是不是空串，不抄内容 | 同上 |
 | 第二轮状态 | 第一轮恰好一个调用时，把助手消息原样接回，再加一条 `role=tool`、`tool_call_id` 对应的固定合成文本，再请求一次 | 同上；用来确认回传 `reasoning_content` 不产生 400 |
 
-第二轮只在第一轮恰好返回一个工具调用时做。工具结果用固定合成文本（例如 `"1 clickable=false editable=false checked=false enabled=true text=网络 id=com.android.settings:id/title"`），不是真实屏幕；只验证消息形状。第二轮如果 400，按同一个 stop 条件处理。
+第二轮只在第一轮恰好返回一个工具调用时做。工具结果用固定合成文本（例如 `"1 clickable=false editable=false checked=false enabled=true text=网络 id=com.android.settings:id/title"`），不是真实屏幕；只验证消息形状。第二轮如果 400，按同一个 stop 条件处理。`--max-time 75` 只是连接 15 秒加读 60 秒的总上限，不替代客户端的 60 秒读超时；超时行为由 `HttpURLConnection.setReadTimeout` 承担，JVM 测试只断言常量。
 
 停止条件：
 
 - 400：停止实现。记录状态码和响应里的 `error.code` / `error.message`（不含密钥），不改模型名、不删 `thinking`、不删 `tools`、不换端点、不把 `reasoning_content` 补成 null 再试。spike 停在这里，实际错误写进执行记录；改架构是另一项决定。
-- 其他非 200：记录状态。401 / 403 先换一把有效密钥重跑；404、429、5xx、3xx 停止并交 Owner。都不改客户端。
+- 其他非 200：记录状态。401 / 403 先换一把有效密钥重跑；402、404、408、413、422、429、5xx、3xx 停止并交 Owner。都不改客户端。
 - 60 秒读超时：停止并记录；不把 60 秒改大，也不加自动重试。
 - 200 但 `tool_calls` 不是 1：记录实际数量。客户端仍按「原样返回、PR13 停 `ToolCallCount`」实现，不因此加纠偏请求；如果稳定出现 0 或 2，PR13 前告诉 Owner，因为这会让云端任务无法推进。
 - 200 但 JSON 不合法：按 `ModelTransport` 的映射记录，停止实现并检查请求是否真的发了完整的八个工具定义。
 
 记录完再 `unset DEEPSEEK_API_KEY`，删除 `/tmp/pr12-spike.json` 和 `/tmp/pr12-spike-response.json`。请求文件里没有密钥，响应里只有合成屏幕和模型输出；仍然不留在机器上。
 
-spike 结果写进本 Plan 实施后追加的「执行记录」，不写进架构文档、不写进操作日志、不提交响应原文。本 Plan 现在不预写执行记录。
+spike 结果写进本 Plan 实施后追加的「执行记录」，不写进架构文档、不写进操作日志、不提交响应原文。本 Plan 现在不预写执行记录。spike 未执行时执行记录必须写「spike 未执行」，PR12 不能标记完成或合并；是否阻塞 PR13 由 Owner 决定。
 
 ### JVM 测试
 
@@ -477,7 +491,8 @@ spike 结果写进本 Plan 实施后追加的「执行记录」，不写进架�
 | `DeepSeekHistoryTest` 首轮四条 | `initialMessages("打开时钟并点到闹钟", 合成文本)` | 角色依次 system、user、assistant、tool；系统提示逐字等于架构文本；user 只有句子；assistant `content` 为 null、一个 `call_seed_screen` / `get_screen` / `{}`、无 `reasoningContent`；tool 的 `toolCallId` 和 content 原样 |
 | `DeepSeekHistoryTest` 不改写 | 传入带换行和中文的 `screenText` | tool content 逐字相等；PR12 不 trim、不转义、不加前缀 |
 | `ToolDefinitionsTest` 清单 | `ToolDefinitions.all`、`names` | 恰好八个，名字和顺序按架构表，没有重复；`names` 与 `all` 一致 |
-| `ToolDefinitionsTest` schema | 逐个定义 | `type=function`；`function.name` 非空；`parameters.type=object`；`tap_node` / `type_text` 的 `id` 有 `minimum=1`；`press_key` 的 `enum` 是四个键；`set_brightness` 是 0–100；`set_volume` 没有上下限；`done.summary` 可选且 `maxLength=80`；没有 `additionalProperties`、`strict` |
+| `ToolDefinitionsTest` schema | 逐个定义 | `type=function`；`function.name` 非空；`parameters.type=object`；`tap_node` / `type_text` 的 `id` 有 `minimum=1`；`press_key` 的 `enum` 是四个键；`launch_app.package` 有 `minLength=1`；`set_brightness` 是 0–100；`set_volume` 没有上下限；`done.summary` 可选且 `maxLength=80`；`get_screen.parameters.properties` 为空；没有 `additionalProperties`、`strict` |
+| `ToolDefinitionsTest` required | 逐个定义断言 `required` 精确值 | `get_screen`、`done` 为空；`tap_node` 为 `["id"]`；`type_text` 为 `["id","text"]`；`press_key` 为 `["key"]`；`launch_app` 为 `["package"]`；`set_brightness`、`set_volume` 为 `["value"]` |
 | `DeepSeekRequestTest` 顶层键 | 用首轮四条编码 | 解析后恰好五个键：`model`、`thinking`、`tool_choice`、`messages`、`tools`；值分别是 `deepseek-flash`、`{"type":"disabled"}`、`required`；没有 `stream`、`temperature`、`max_tokens`、`functions`、`image_url`、`screenshot` |
 | `DeepSeekRequestTest` 消息序列化 | system、user、assistant、tool 各一条 | 键名和 null 规则按「消息模型」；assistant 的 `content` 写成 null；`tool_calls[0].function.arguments` 是字符串；tool 的 `tool_call_id` 正确 |
 | `DeepSeekRequestTest` reasoning | 助手消息分别 `reasoningContent = null`、`""`、`"r"` | null 时没有 `reasoning_content` 键；空串时键存在且值为空串；`"r"` 时原样；没有本地补 null |
@@ -485,16 +500,18 @@ spike 结果写进本 Plan 实施后追加的「执行记录」，不写进架�
 | `DeepSeekResponseTest` 一个调用 | 200 响应，`content` 为 null，`reasoning_content` 缺失 | 返回 assistant；`toolCalls.size=1`；id、name、argumentsJson 正确；`content` 和 `reasoningContent` 为 null |
 | `DeepSeekResponseTest` reasoning | `reasoning_content` 分别为字符串、空串、JSON null、缺失 | 字符串和空串原样保留；null 和缺失为 null |
 | `DeepSeekResponseTest` content | `content` 为字符串、null、缺失 | 字符串原样；null 和缺失为 null |
-| `DeepSeekResponseTest` 0 个和 2 个调用 | `tool_calls` 缺失、`[]`、两个合法调用 | 返回空列表或两个元素，不抛异常；客户端不执行、不重试 |
+| `DeepSeekResponseTest` 0 个和 2 个调用 | `tool_calls` 缺失、`[]`、JSON null、两个合法调用 | 缺失、`[]`、null 都返回空列表；两个合法调用返回两个元素，不抛异常；客户端不执行、不重试 |
 | `DeepSeekResponseTest` arguments 原样 | `arguments` 是 `{"id":1}`、带空白、甚至不是合法 JSON 的字符串 | 逐字保留；不调用 `JSONObject`，不改成对象或 Map |
 | `DeepSeekResponseTest` 未知字段 | 根、message、function 各加一个未知键 | 忽略未知键，正常返回 |
-| `DeepSeekResponseTest` 坏响应 | 非 JSON、`choices` 为空 / 两条、message 缺失、role 不是 assistant、`content` 是数字、`reasoning_content` 是对象、`tool_calls` 不是数组、元素缺 function/name、`id` 为空、`arguments` 是对象 | 全部 `ModelException(ModelTransport)`，不是 `ModelRejected`，也不是崩溃 |
+| `DeepSeekResponseTest` 坏响应 | 非 JSON；`choices` 缺失、为空、两条、对象、字符串；`message` 缺失、null、数组、字符串；role 不是 assistant；`content` 是数字；`reasoning_content` 是对象；`tool_calls` 不是数组；元素不是对象、`type` 缺失或不是 function、`id` / `function.name` 不是字符串、`arguments` 为 null 或数字 | 全部 `ModelException(ModelTransport)`，不是 `ModelRejected`，也不是崩溃；`tool_calls: null` 由上一行单独断言为 0 个调用 |
 | `DeepSeekClientTest` 请求 | 假传输返回 200 一个调用 | `execute` 只调用一次；URL 是固定地址；头有 `Content-Type`、`Accept`、`Authorization: Bearer <测试值>`；body 是首轮四条加八个工具；`connectTimeoutMs=15000`、`readTimeoutMs=60000` |
-| `DeepSeekClientTest` 密钥 | 密钥数组在 `complete` 后检查；body/URL 里搜测试密钥 | 数组全部清零；URL 和 body 里没有密钥；头里有 Bearer |
+| `DeepSeekClientTest` 密钥 | 成功路径的密钥数组在 `complete` 后检查；body/URL 里搜测试密钥 | 数组全部清零；URL 和 body 里没有密钥；头里有 Bearer |
+| `DeepSeekClientTest` 失败路径密钥清零 | 400、`IOException`、`newTransport` 抛 `IOException`；每次 `complete` 结束后检查 `loadApiKey` 返回的数组 | 数组全部为零；400 和 `IOException` 的 `execute` 恰好 1 次，`newTransport` 抛异常时 `execute` 0 次 |
+| `DeepSeekClientTest` 异常 message 不含密钥 | 假传输抛 `IOException`，message 里带测试密钥 | `ModelException.message` 不含测试密钥；不保留 cause、不打印 |
 | `DeepSeekClientTest` 缺密钥 | `loadApiKey` 返回 null、空数组 | `ModelException(ApiKeyMissing)`；`execute` 调用 0 次 |
 | `DeepSeekClientTest` 200 坏响应 | 假传输返回 200，body 不是 JSON | `ModelException(ModelTransport)`；`execute` 恰好 1 次；不重试 |
 | `DeepSeekClientTest` 400 | 假传输返回 400 | `ModelException(ModelRejected)`；`execute` 恰好 1 次；不解析错误 body、不重试 |
-| `DeepSeekClientTest` 其他状态 | 401、403、429、500、302、201、204 | 全部 `ModelException(ModelTransport)`；每次 `execute` 恰好 1 次 |
+| `DeepSeekClientTest` 其他状态 | 401、402、403、408、413、422、429、500、302、201、204 | 全部 `ModelException(ModelTransport)`；每次 `execute` 恰好 1 次 |
 | `DeepSeekClientTest` 传输异常 | 假传输抛 `IOException`、`SocketTimeoutException`、`UnknownHostException` | 全部 `ModelTransport`；`execute` 恰好 1 次；没有第二次 |
 | `DeepSeekClientTest` 取消 | 假传输用锁存器阻塞，另一个线程调 `cancel()` | `complete` 抛 `ModelException(ModelTransport)`，不返回消息；`cancel` 调用一次；`execute` 不重试 |
 | `DeepSeekClientTest` 取消早于执行 | 密钥加载用锁存器阻塞，`cancel()` 先发生 | `complete` 抛 `ModelTransport`；`execute` 调用 0 次；不留下未清的 active 引用 |
@@ -514,7 +531,8 @@ spike 结果写进本 Plan 实施后追加的「执行记录」，不写进架�
 
 | 检查 | 操作 | 预期 |
 | --- | --- | --- |
-| 构建与单元测试 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；除 `DeepSeekSpikeTest` 外全部通过；没有新增警告以外的失败 |
+| 构建与单元测试 | `./gradlew :app:clean :app:assembleDebug :app:testDebugUnitTest` | `BUILD SUCCESSFUL`；除 `DeepSeekSpikeTest` 外全部通过；spike 跳过时 PR12 不能标记完成或合并，执行记录写「spike 未执行」；没有新增警告以外的失败 |
+| spike 记录 | 读执行记录 | 包含 HTTP 状态、耗时（秒）、`tool_calls` 数量、`arguments` 形状、`reasoning_content` 有无、第二轮状态；缺一项或未执行时 PR12 不能算完成 |
 | 依赖 | `./gradlew :app:dependencies --configuration debugRuntimeClasspath` | 仍只有 libsu、协程及其传递依赖；没有 `openai-client`、OkHttp、Retrofit、`security-crypto` |
 | 清单权限 | `aapt2 dump permissions`、`apkanalyzer manifest print` | 只多出 `android.permission.INTERNET`；没有其他权限、service、receiver、provider、`<queries>`；`allowBackup=false` 不变 |
 | 安装与启动 | 安装 debug APK，打开主界面和设置页 | 不崩溃；没有新增界面、按钮或 DeepSeek 文案；`adb logcat` 没有 `FATAL EXCEPTION`，也没有网络异常 |
@@ -551,7 +569,7 @@ opt-in 用 `--no-daemon`，让测试进程看到刚 `export` 的变量；复用 
 
 ### 失败判定
 
-构建或 JVM 测试失败；请求顶层多键或少键；`model`、`thinking`、`tool_choice` 不是规定值；`tools` 不是八个或参数 schema 与架构表不一致；首轮不是四条消息；seed 的 id、工具名、`arguments` 不对；assistant 消息的 `content` 被改成空串；`reasoning_content` 在缺失时被补 null、在空串时被丢掉、在返回时被改写；`arguments` 被解析成对象、Map 或做了类型转换；0 个或 2 个工具调用被客户端执行、被截成第一个或被重试；`complete` 一次请求调用多次 `execute`；400 没映射到 `ModelRejected` 或映射后被重试；非 400 状态映射到 `ModelRejected`；200 坏响应导致崩溃；取消后返回半截消息或让主线程阻塞；密钥出现在 URL、body、日志、异常 message 或测试文件里；请求带截图；引入 `openai-client`、OkHttp、Retrofit 或新权限；出现任务状态机、工具执行、观察、安全闸、`RequestLimit` 或 UI 入口；spike 返回 400 却继续实现。任一条出现，PR12 都不算完成。
+构建或 JVM 测试失败；请求顶层多键或少键；`model`、`thinking`、`tool_choice` 不是规定值；`tools` 不是八个或参数 schema 与架构表不一致；首轮不是四条消息；seed 的 id、工具名、`arguments` 不对；assistant 消息的 `content` 被改成空串；`reasoning_content` 在缺失时被补 null、在空串时被丢掉、在返回时被改写；`arguments` 被解析成对象、Map 或做了类型转换；0 个或 2 个工具调用被客户端执行、被截成第一个或被重试；`complete` 一次请求调用多次 `execute`；400 没映射到 `ModelRejected` 或映射后被重试；非 400 状态映射到 `ModelRejected`；200 坏响应导致崩溃；取消后返回半截消息或让主线程阻塞；密钥出现在 URL、body、日志、异常 message 或测试文件里；请求带截图；引入 `openai-client`、OkHttp、Retrofit 或新权限；出现任务状态机、工具执行、观察、安全闸、`RequestLimit` 或 UI 入口；spike 返回 400 却继续实现；spike 未执行，或执行记录缺少状态、耗时（秒）、`tool_calls` 数量、`arguments` 字符串形状、`reasoning_content` 有无、第二轮状态中的任意一项。任一条出现，PR12 都不算完成。
 
 ## 风险与决策
 
@@ -562,11 +580,11 @@ opt-in 用 `--no-daemon`，让测试进程看到刚 `export` 的变量；复用 
 - **工具参数英文名已写进架构。** 架构的工具协议段现在列出 `id`、`text`、`key`、`package`、`value`、`summary`；本 Plan 的 schema 和 PR13 的解析都使用这组键名。
 - **工具 schema 不写 `additionalProperties` 和 `strict`。** 不把参数校验推给服务端造成 400；多给的参数由 PR13 的网关拒绝并回错误文本，保持「错误文本回传一次」的既有语义。`done.summary` 的 80 只是 schema 提示，真正的长度检查在 PR13。
 - **60 秒是读超时，不是总时限。** 实现用 `setReadTimeout(60_000)`，不额外加 watchdog；正常响应一次读完。停止靠 `cancel()` 断开，不等 60 秒。若以后发现服务端按块慢慢返回，再讨论总时限，不把这次 spike 的耗时写进超时。
-- **`cancel()` 直接 `disconnect()`。** 不新开线程、不 join、不重试；主线程可以调用。PR13 的设备停止测试要记录主线程返回时间；如果本机的 `disconnect()` 会阻塞，再把这次调用投到 PR7 的 `stop` 单线程，接口和语义不变。取消后的 `ModelTransport` 必须由 PR13 按停止标志丢弃，不能记成网络失败。
+- **`cancel()` 直接 `disconnect()`。** 不新开线程、不 join、不重试；PR13 在专用 `stop` 单线程调用，主线程不直接调用。设备测试断言主线程立即返回、任务在停止预算内进入终态；如果 `disconnect()` 在设备上阻塞，线程隔离已经存在，接口和语义不变。取消后的 `ModelTransport` 必须由 PR13 按停止标志丢弃，不能记成网络失败。
 - **重定向关闭。** `instanceFollowRedirects=false`，3xx 按 `ModelTransport`。默认跟随重定向会把 `Authorization` 带到另一个主机；架构虽然固定了 URL，但代码仍要挡住这一条。不做证书锁定，因为对方换证书时单设备可以更新应用。
 - **密钥只在内存里过一次。** `loadApiKey()` 返回新数组，构造 `Bearer` 头后清零；`String` 头值由 JVM 管理，无法可靠清零，但只在这次请求的局部变量里，不存字段、不写日志、不写文件、不放进异常。这是 PR11 已知的 Java 字符串限制，不另造字符串类型。
 - **PR12 不写日志、不建客户端实例。** 请求耗时和请求计数都在 PR13；PR12 只提供 `complete` 和 `cancel`。这样 PR12 没有入口、没有 `AutoDroidApp` 改动，也不会因为没人调用而留下一个空转的单例。PR13 合并时在 `AutoDroidApp` 建一个客户端，并在停止路径调用 `cancel()`。
 - **`model` 与 `task` 的包级循环按现状接受。** `model` 依赖 `task.StopReason`，`task` 又依赖 `model.DeepSeekClient` / `ToolCall`。Kotlin 允许同模块的包循环，本 Plan 按这个方式实现。去掉循环需要 `model` 自己的原因枚举和 PR13 的映射，不在本 Plan 范围，行为不变。
 - **`ChatMessage` / `ToolCall` 的定义顺序和架构有一处不一致。** 架构 API 段说这两个类型的最小定义放在 PR7 / PR13 的 Coding Plan；PR7 的 Plan 没有定义，PR13 还没写，而 PR12 必须先有它们。本 Plan 在 PR12 定义，PR13 直接复用，不另建同名字段；这是类型落点，不改变字段和职责。
-- **`deepseek-flash` 和这套开关还没有在本机跑过。** spike 是唯一的前置证据；在它通过之前，PR12 不合并，也不把模型名或超时写进界面和注释之外的长期承诺。spike 的耗时不是 PR14 要求的工作日白天往返记录，PR14 仍要单独记录。
+- **`deepseek-flash` 和这套开关还没有在本机跑过。** spike 是唯一的前置证据；在它通过之前，PR12 不合并，也不把模型名或超时写进界面和注释之外的长期承诺。没有真实密钥时 `DeepSeekSpikeTest` 可以跳过以保持 CI 绿，但 PR12 不能标记完成或合并，执行记录必须写「spike 未执行」并交 Owner 决定是否阻塞 PR13。spike 的耗时不是 PR14 要求的工作日白天往返记录，PR14 仍要单独记录。
 - **Android 上的真实传输还没有在 PR12 的设备测试里跑。** PR12 的 spike 用 curl 和 JVM 的 `HttpURLConnection`；设备上只验证权限和启动，不把真实密钥放进设备或仪器测试。Android 的 `HttpURLConnection` 由 PR13 的第一条云端任务覆盖；如果那时发现 `disconnect()` 或超时行为和 JVM 不同，先记录，再决定是否调整传输实现。
