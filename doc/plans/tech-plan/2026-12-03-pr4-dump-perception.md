@@ -1,6 +1,6 @@
 # AutoDroid dump 感知与屏幕模型 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 4 — dump 感知与屏幕模型」，以及正文的「进程与线程」「模块」「一次任务的时序」「屏幕模型」「API / 接口」（`Observation`、`ScreenNode`、`ObservationStore`）「数据存放、保留与删除」（dump XML）「失败语义」（`DumpFailed`、`HollowDump`）「延迟预算」；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 4 — dump 感知与屏幕模型」，以及正文的「进程与线程」「模块」「一次任务的时序」「屏幕模型」「API / 接口」（`Observation`、`ScreenNode`、`ObservationStore`）「数据存放、保留与删除」（dump XML）「失败语义」（`DumpFailed`、`HollowDump`）「延迟预算」；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

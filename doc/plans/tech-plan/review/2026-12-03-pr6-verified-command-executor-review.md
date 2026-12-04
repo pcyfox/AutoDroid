@@ -1,7 +1,7 @@
 # PR6 已验证命令执行器 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr6-verified-command-executor.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR 6」「工具与模型协议」「失败语义」「延迟预算」「数据模型」「模块」「屏幕模型」「停止原因」；PR4 的 `Observation` / `ObservationStore` / `Bounds`；PR7 的任务引擎与本地过程；PR13 的工具网关；PR5 的停止原因；PR11 / PR14 / PR16 的已验证应用与 `<queries>`；当前 `exec/RootShell`、`ShellRunner`、`ShellResult`、`task/StopReason`、`StopController`；2026-12-03 在本机上的 adb 核对（以只读为主，一次 `am start` 语法核对见日期行）
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR 6」「工具与模型协议」「失败语义」「延迟预算」「数据模型」「模块」「屏幕模型」「停止原因」；PR4 的 `Observation` / `ObservationStore` / `Bounds`；PR7 的任务引擎与本地过程；PR13 的工具网关；PR5 的停止原因；PR11 / PR14 / PR16 的已验证应用与 `<queries>`；当前 `exec/RootShell`、`ShellRunner`、`ShellResult`、`task/StopReason`、`StopController`；2026-12-03 在本机上的 adb 核对（以只读为主，一次 `am start` 语法核对见日期行）
 - 日期：2026-12-03
 - 本次没有改方案；没有跑 Gradle 或设备测试。只做只读 adb 核对（`getprop`、`cmd display get-brightness`、`settings get`、`cmd media_session volume --get`、`dumpsys activity activities`、`cmd package resolve-activity`、`pm list packages`）；核对 `--activity-clear-top` 时一条 `am start` 实际打开了设置首页，已用 `am start -n com.autodroid.assistant/.ui.MainActivity` 恢复到核对前的应用前台，没有改设置、没有安装或卸载。
 

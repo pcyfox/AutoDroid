@@ -1,6 +1,6 @@
 # AutoDroid Magisk 开机拉起 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 17 — Magisk service.sh 开机拉起」，以及正文的「交付与回滚」（第三档完成标准、Magisk 模块、回滚顺序）、「失败语义」的停止控制表、「安全与隐私」、「可观察性」、「与本机现状的边界」和 Key Decisions 17、18；`TaskForegroundService`、`TaskForegroundController`、通知和 `startForeground` 以 `doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准，悬浮窗 `appops` 和进程生命周期以 `2026-12-03-pr15-floating-ball.md` 为准，`RECORD_AUDIO` 状态和 `SpeechForegroundService` 以 `2026-12-03-pr16-push-to-talk-tts.md` 为准；`pm grant` 的「只在已授予时幂等重写」由本 Plan 执行、以架构 R12 / Key Decision 17 为准，PR16 只声明权限、不定义 `pm grant`；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md` 的「12. 开机拉起」
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 17 — Magisk service.sh 开机拉起」，以及正文的「交付与回滚」（第三档完成标准、Magisk 模块、回滚顺序）、「失败语义」的停止控制表、「安全与隐私」、「可观察性」、「与本机现状的边界」和 Key Decisions 17、18；`TaskForegroundService`、`TaskForegroundController`、通知和 `startForeground` 以 `doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准，悬浮窗 `appops` 和进程生命周期以 `2026-12-03-pr15-floating-ball.md` 为准，`RECORD_AUDIO` 状态和 `SpeechForegroundService` 以 `2026-12-03-pr16-push-to-talk-tts.md` 为准；`pm grant` 的「只在已授予时幂等重写」由本 Plan 执行、以架构 R12 / Key Decision 17 为准，PR16 只声明权限、不定义 `pm grant`；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md` 的「12. 开机拉起」
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

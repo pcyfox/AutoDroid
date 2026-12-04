@@ -1,7 +1,7 @@
 # PR10 文本目标解析 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr10-text-target-resolution.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「工具与模型协议」「屏幕模型」「停止原因」「失败语义」「首次使用检查」「安全与隐私」「数据存放、保留与删除」「可观察性」「API / 接口」，Key Decisions 3、4、5、8、21、22，PR 10；PR4 的 `Bounds` / `ScreenNode` / `ObservationStore`、PR6 的 `ExecResult` / `ExecError` / `tapNode`、PR7 的 `StopReason` / 预算 / 任务线程、PR8 的 `AccessibilityTextInput` / `ServiceAccessibilityTextInput`、PR9 的延后边界、PR13 的 `ToolGateway` / `ToolErrorKind` / `ToolStop` / `type_text` 复查；当前 `exec`（`RootShell`、`ShellRunner`、`ShellResult`）、`task/StopReason.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`log/LogLineTest.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`、根 `build.gradle.kts`、`settings.gradle.kts` 和 Gradle wrapper 版本
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「工具与模型协议」「屏幕模型」「停止原因」「失败语义」「首次使用检查」「安全与隐私」「数据存放、保留与删除」「可观察性」「API / 接口」，Key Decisions 3、4、5、8、21、22，PR 10；PR4 的 `Bounds` / `ScreenNode` / `ObservationStore`、PR6 的 `ExecResult` / `ExecError` / `tapNode`、PR7 的 `StopReason` / 预算 / 任务线程、PR8 的 `AccessibilityTextInput` / `ServiceAccessibilityTextInput`、PR9 的延后边界、PR13 的 `ToolGateway` / `ToolErrorKind` / `ToolStop` / `type_text` 复查；当前 `exec`（`RootShell`、`ShellRunner`、`ShellResult`）、`task/StopReason.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`log/LogLineTest.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`、根 `build.gradle.kts`、`settings.gradle.kts` 和 Gradle wrapper 版本
 - 日期：2026-12-03
 - 本次没有改方案；没有跑 Gradle 或设备测试，没有连接设备，Pixel 8 的构建号 / SELinux / 服务启用状态未复核，只做了源码与计划对照。
 

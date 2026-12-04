@@ -1,6 +1,6 @@
 # AutoDroid 已验证命令执行器 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 6 — 已验证命令执行器」，以及正文的「工具与模型协议」「失败语义」「本地技能」「首次使用检查」「数据存放、保留与删除」「与本机现状的边界」「延迟预算」「API / 接口」「风险」R5 / R15、Key Decisions 15 / 16 / 22；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`；`ScreenNode` / `ObservationStore` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 6 — 已验证命令执行器」，以及正文的「工具与模型协议」「失败语义」「本地技能」「首次使用检查」「数据存放、保留与删除」「与本机现状的边界」「延迟预算」「API / 接口」「风险」R5 / R15、Key Decisions 15 / 16 / 22；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`；`ScreenNode` / `ObservationStore` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

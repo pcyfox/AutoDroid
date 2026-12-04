@@ -1,7 +1,7 @@
 # PR12 DeepSeek 客户端 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr12-deepseek-client.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「工具与模型协议」「一次任务的时序 / 云端多步」「任务状态机 / 停止原因」「失败语义」「延迟预算」「API / 接口」「安全与隐私」「可观察性」「待验证」「PR Plan / PR 12」「Key Decisions 6、9、10」；`2026-12-03-pr11-keystore-verified-apps.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`；当前 `task/StopReason.kt`、`log/LogLine.kt`、`AutoDroidApp.kt`、`AndroidManifest.xml`、`app/build.gradle.kts` 及 `app/src/test` 的 JUnit 4 / `org.json` 用法；DeepSeek 官方文档的 Thinking Mode、Tool Calls、Chat Completions API、Error Codes、Models & Pricing
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「工具与模型协议」「一次任务的时序 / 云端多步」「任务状态机 / 停止原因」「失败语义」「延迟预算」「API / 接口」「安全与隐私」「可观察性」「待验证」「PR Plan / PR 12」「Key Decisions 6、9、10」；`2026-12-03-pr11-keystore-verified-apps.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`；当前 `task/StopReason.kt`、`log/LogLine.kt`、`AutoDroidApp.kt`、`AndroidManifest.xml`、`app/build.gradle.kts` 及 `app/src/test` 的 JUnit 4 / `org.json` 用法；DeepSeek 官方文档的 Thinking Mode、Tool Calls、Chat Completions API、Error Codes、Models & Pricing
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle、测试或设备，也没有使用真实密钥。只做了只读源码 / 文档核对、官方文档核对，以及一次不带密钥的 `POST https://api.deepseek.com/v1/chat/completions` 端点探测（返回 401 而不是 404，只证明路由存在；响应形状和 `reasoning_content` 仍按计划标为待验证）。
 
@@ -15,7 +15,7 @@
 
 ### spike 未执行也能算完成
 
-- 位置：`doc/plans/tech-plan/2026-12-03-pr12-deepseek-client.md` 的「核心验证 / 条件」第 420 行、「核心验证 / 设备检查」中「构建与单元测试」第 517 行、「核心验证 / 失败判定」第 554 行、「风险与决策 / `deepseek-flash` 和这套开关还没有在本机跑过」第 571 行；`doc/AutoDroid-应用架构.md` 的「PR 12 — DeepSeek 客户端」第 1152 行和「待验证 / DeepSeek 真实请求 spike」第 1008 行
+- 位置：`doc/plans/tech-plan/2026-12-03-pr12-deepseek-client.md` 的「核心验证 / 条件」第 420 行、「核心验证 / 设备检查」中「构建与单元测试」第 517 行、「核心验证 / 失败判定」第 554 行、「风险与决策 / `deepseek-flash` 和这套开关还没有在本机跑过」第 571 行；`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR 12 — DeepSeek 客户端」第 1152 行和「待验证 / DeepSeek 真实请求 spike」第 1008 行
 - 问题：计划的条件行写「没有真实密钥时，`DeepSeekSpikeTest` 被跳过，其余 JVM 测试必须全绿」，设备检查也只要求「除 `DeepSeekSpikeTest` 外全部通过」，失败判定只列「spike 返回 400 却继续实现」，没有列「spike 未执行」。同一份计划的第 571 行却写「spike 是唯一的前置证据；在它通过之前，PR12 不合并」，架构也要求「开始实现前先用真实密钥做一次 spike……结果写进实施记录」。按前一种读法，密钥不可用时 PR12 可以带着一个跳过的测试合并；按后一种读法，PR12 不能合并。计划没有把「spike 未执行」定义成阻塞项，执行记录表也没有成为完成门槛。
 - 风险：高；这是完成声明问题。真实密钥下的请求形状（`thinking`、`tool_choice`、`reasoning_content`、`tool_calls` 数量）完全没有证据时，PR12 可能被标成完成，PR13 的云端循环再在这套未验证的协议上开发；如果真实 API 返回 400，问题会被推迟到 PR13 才暴露。
 - 处理：必须改

@@ -1,7 +1,7 @@
 # PR16 按键说话与系统 TTS Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr16-push-to-talk-tts.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 15」「PR 16」「目标与非目标」「总体结构 / 进程与线程」「一次任务的时序」「任务状态机」「停止原因」「工具与模型协议」「首次使用检查」「设置」「数据存放、保留与删除」「失败语义」「API / 接口」「安全与隐私」「可观察性」「交付与回滚」「Key Decisions 18」；`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr11-keystore-verified-apps.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr14-five-fixed-tasks.md`、`2026-12-03-pr15-floating-ball.md`；当前 `app/src/main/AndroidManifest.xml`、`AutoDroidApp.kt`、`data/LocalData.kt`、`data/LocalDataEraser.kt`、`test/data/LocalDataEraserTest.kt`、`task/StopReason.kt`、`ui/SettingsActivity.kt`、`res/layout/activity_settings.xml`、`res/values/strings.xml`、`app/build.gradle.kts`；Android 官方「Restrictions on starting foreground services」文档（`developer.android.com/develop/background-work/services/fgs/restrictions-bg-start`）的 while-in-use 段与豁免表、`SpeechRecognizer` 文档、包可见性文档
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 15」「PR 16」「目标与非目标」「总体结构 / 进程与线程」「一次任务的时序」「任务状态机」「停止原因」「工具与模型协议」「首次使用检查」「设置」「数据存放、保留与删除」「失败语义」「API / 接口」「安全与隐私」「可观察性」「交付与回滚」「Key Decisions 18」；`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr11-keystore-verified-apps.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr14-five-fixed-tasks.md`、`2026-12-03-pr15-floating-ball.md`；当前 `app/src/main/AndroidManifest.xml`、`AutoDroidApp.kt`、`data/LocalData.kt`、`data/LocalDataEraser.kt`、`test/data/LocalDataEraserTest.kt`、`task/StopReason.kt`、`ui/SettingsActivity.kt`、`res/layout/activity_settings.xml`、`res/values/strings.xml`、`app/build.gradle.kts`；Android 官方「Restrictions on starting foreground services」文档（`developer.android.com/develop/background-work/services/fgs/restrictions-bg-start`）的 while-in-use 段与豁免表、`SpeechRecognizer` 文档、包可见性文档
 - 日期：2026-12-03
 - 本次没有改方案；只读了源码、现有测试和相关 Plan，用 `curl` 读了 Android 官方前台服务文档，没有运行 Gradle、仪器测试或语音输入，没有安装、卸载、改 appops 或改设备状态。
 
@@ -15,7 +15,7 @@
 
 ### 从悬浮球面板启动 microphone 前台服务被 Android 14+ 的 while-in-use 规则禁止
 
-- 位置：`doc/plans/tech-plan/2026-12-03-pr16-push-to-talk-tts.md` 的「背景」第 19 行、「核心设计 / 入口」第 41 行、「麦克风前台服务与权限」第 200、214 行、「核心验证 / 设备检查」的「按住与指示」第 432 行、「风险与决策」第 481、486 行；`2026-12-03-pr15-floating-ball.md` 第 451 行的后台限制段；`doc/AutoDroid-应用架构.md`「失败语义」第 656 行（「启动失败则该档不算完成」）和「安全与隐私」的麦克风段；Android 官方文档 `developer.android.com/develop/background-work/services/fgs/restrictions-bg-start` 的「Restrictions on starting foreground services that need while-in-use permissions」与「Exemptions from restrictions on while-in-use permissions」
+- 位置：`doc/plans/tech-plan/2026-12-03-pr16-push-to-talk-tts.md` 的「背景」第 19 行、「核心设计 / 入口」第 41 行、「麦克风前台服务与权限」第 200、214 行、「核心验证 / 设备检查」的「按住与指示」第 432 行、「风险与决策」第 481、486 行；`2026-12-03-pr15-floating-ball.md` 第 451 行的后台限制段；`doc/架构/V1.0/AutoDroid-应用架构.md`「失败语义」第 656 行（「启动失败则该档不算完成」）和「安全与隐私」的麦克风段；Android 官方文档 `developer.android.com/develop/background-work/services/fgs/restrictions-bg-start` 的「Restrictions on starting foreground services that need while-in-use permissions」与「Exemptions from restrictions on while-in-use permissions」
 - 问题：方案第 19 行和第 214 行写「PR16 的麦克风前台服务走同一条 `SYSTEM_ALERT_WINDOW` 豁免路径」「Android 12 以后的前台服务限制允许有可见悬浮窗的应用启动前台服务」。前半句只对普通前台服务成立：官方豁免表里确实有「应用持有 `SYSTEM_ALERT_WINDOW`，targetSdk 35 及以上还要求当前有可见 overlay 窗口」，但紧接着的 while-in-use 段写得很清楚：需要一个 while-in-use 权限的前台服务（包括 `microphone`）**不能在应用处于后台时创建，即使应用命中了后台启动限制的某条豁免**；应用必须在有**可见 Activity** 时调用 `startForegroundService` / `bindService`，除非命中另一张更窄的 while-in-use 豁免表（系统组件、应用小组件、通知交互、来自另一个可见应用的 `PendingIntent`、device owner、`VoiceInteractionService`、`START_ACTIVITIES_FROM_BACKGROUND`）。`SYSTEM_ALERT_WINDOW` 不在那张表里。面板是 `TYPE_APPLICATION_OVERLAY`，浮在别的应用上时本应用没有可见 Activity，`targetSdk 37` 会在 `startForegroundService` / `startForeground` 抛 `ForegroundServiceStartNotAllowedException` / `SecurityException`（Android 14+ 在创建服务时就抛；更低版本只记 log「Foreground service started from background can not have location/camera/microphone access」）。方案的 `SpeechForegroundServiceTest` 先「启动 `MainActivity` 让应用在前台」再调 `speechForeground.start()`（第 419 行），测的是前台路径；设备检查「按住与指示」（第 432 行）没有写明「在另一个应用上方」，也可以在应用前台时跑过，因此两个检查都可能绕过真正的主路径。方案第 200 行的理由「服务没就绪就不打开识别器，避免没有麦克风前台类型时访问麦克风」也不准确：`SpeechRecognizer` 的录音发生在识别服务进程里，应用自己不打开麦克风，应用的 `microphone` 前台类型不是识别器取得麦克风的前提；它是产品层「按下才听、系统指示器可见」的声明，不是技术前置。架构第 656 行已经写「启动失败则该档不算完成」，方案第 486 行却退成「失败时语音入口不可用」，且失败判定（第 477 行）没有这一条。
 - 风险：高；「按住悬浮球面板里的『按住说话』」在别的应用上方无法启动麦克风前台服务，核心目标 1 和架构第三档「按下才识别」在主路径上不成立；唯一的仪器测试只覆盖前台路径，设备检查又没指定从别的应用上方触发，容易形成「测试通过但功能不可用」的假完成。
 - 处理：必须改
@@ -47,7 +47,7 @@
 
 ### `POST_NOTIFICATIONS` 的申请方与 PR13 / PR14 重复
 
-- 位置：同文件「背景」第 17 行、「麦克风前台服务与权限」第 215 行、「设置行」第 248 行、「风险与决策」第 485 行；`2026-12-03-pr13-tool-gateway-cloud-loop.md` 第 18、362、429 行；`2026-12-03-pr14-five-fixed-tasks.md` 第 249 行；`doc/AutoDroid-应用架构.md`「API / 接口」的 `POST_NOTIFICATIONS` 段
+- 位置：同文件「背景」第 17 行、「麦克风前台服务与权限」第 215 行、「设置行」第 248 行、「风险与决策」第 485 行；`2026-12-03-pr13-tool-gateway-cloud-loop.md` 第 18、362、429 行；`2026-12-03-pr14-five-fixed-tasks.md` 第 249 行；`doc/架构/V1.0/AutoDroid-应用架构.md`「API / 接口」的 `POST_NOTIFICATIONS` 段
 - 问题：PR13 已经声明 `POST_NOTIFICATIONS`，并要求 `TaskActivity` 在第二档第一次打开时请求一次，明确「请求只发生一次，不反复弹框、不跳系统设置」；PR14 重复同一规则。PR16 又要求 `SettingsActivity` 在打开语音开关时与 `RECORD_AUDIO` 一起请求一次。三个 Plan 没有共享的「已请求过」标志或同一个请求 helper：在 `TaskActivity` 拒绝过通知权限的用户，打开语音设置会再看到一次系统对话框；Android 13+ 在多次拒绝后可能直接返回拒绝，不再弹框，设备检查「拒绝通知权限」假设的对话框就不出现。架构的「第二档云端入口**或**第三档语音设置打开时申请」需要明确一个申请方；现在是两个独立申请点。
 - 风险：中；重复弹框或不可复现的检查，和 PR13 / PR14 的「只请求一次」契约冲突；用户看到两次权限询问时会以为应用在反复骚扰。
 - 处理：建议修
@@ -55,7 +55,7 @@
 
 ### `notificationUsable` 没有算 `speech` 渠道被挡
 
-- 位置：同文件「关键实现」第 9 条（第 307 行）；`2026-12-03-pr13-tool-gateway-cloud-loop.md` 第 361、379 行；`doc/AutoDroid-应用架构.md`「API / 接口」的通知段
+- 位置：同文件「关键实现」第 9 条（第 307 行）；`2026-12-03-pr13-tool-gateway-cloud-loop.md` 第 361、379 行；`doc/架构/V1.0/AutoDroid-应用架构.md`「API / 接口」的通知段
 - 问题：`notificationUsable` 的定义是「权限已授予且系统通知未关闭」，没有检查 `speech` 渠道本身。PR16 会创建 `speech` 渠道；用户可以只挡这个渠道而保留应用通知，`areNotificationsEnabled()` 仍为 true，`notificationUsable` 为 true，语音行出现并启动麦克风前台服务，但通知被渠道挡住。架构和 PR13 的「通知栏停止可用」都把「渠道被挡」算作不可用，PR16 的口径比它们窄。
 - 风险：低；麦克风前台服务在通知不可见的情况下运行，用户除系统麦克风指示外没有持续的可见提示；与架构的通知口径不一致。
 - 处理：建议修

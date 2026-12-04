@@ -1,6 +1,6 @@
 # AutoDroid 文本目标解析 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 10 — 文本目标解析」，以及正文的「工具与模型协议」（`type_text`）「屏幕模型」「首次使用检查」「失败语义」（`InputChannelUnavailable`）「API / 接口」（`ScreenNode`、`Observation`、`ObservationStore`）、Key Decisions 4、22；`ScreenNode`、`Bounds`、`ObservationStore` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准，`ExecResult`、`ExecError` 以 `2026-12-03-pr6-verified-command-executor.md` 为准，`TextInputService`、`AccessibilityTextInput` 以 `2026-12-03-pr8-accessibility-confirmation.md` 为准，PR9 的边界以 `2026-12-03-pr9-accessibility-observation-deferred.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 10 — 文本目标解析」，以及正文的「工具与模型协议」（`type_text`）「屏幕模型」「首次使用检查」「失败语义」（`InputChannelUnavailable`）「API / 接口」（`ScreenNode`、`Observation`、`ObservationStore`）、Key Decisions 4、22；`ScreenNode`、`Bounds`、`ObservationStore` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准，`ExecResult`、`ExecError` 以 `2026-12-03-pr6-verified-command-executor.md` 为准，`TextInputService`、`AccessibilityTextInput` 以 `2026-12-03-pr8-accessibility-confirmation.md` 为准，PR9 的边界以 `2026-12-03-pr9-accessibility-observation-deferred.md` 为准；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

@@ -1,7 +1,7 @@
 # PR1 最小工程 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-02-pr1-minimal-project.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的 PR Plan、PR 1、Key Decision 20、R10；PR1 提交 `14725e1` 与当前 HEAD `779bff6` 的 `build.gradle.kts`、`settings.gradle.kts`、`app/build.gradle.kts`、`gradle/libs.versions.toml`（不存在）、`gradle/wrapper/gradle-wrapper.properties`、`AndroidManifest.xml`、`MainActivity.kt`、`strings.xml`；`2026-12-02-pr2-root-shell-unavailable.md` 的「依赖与仓库」；`2026-12-03-pr11-keystore-verified-apps.md` 的「allowBackup=false 已经在 PR1 固定」；当前 APK 和 Pixel 8 的只读检查
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的 PR Plan、PR 1、Key Decision 20、R10；PR1 提交 `14725e1` 与当前 HEAD `779bff6` 的 `build.gradle.kts`、`settings.gradle.kts`、`app/build.gradle.kts`、`gradle/libs.versions.toml`（不存在）、`gradle/wrapper/gradle-wrapper.properties`、`AndroidManifest.xml`、`MainActivity.kt`、`strings.xml`；`2026-12-02-pr2-root-shell-unavailable.md` 的「依赖与仓库」；`2026-12-03-pr11-keystore-verified-apps.md` 的「allowBackup=false 已经在 PR1 固定」；当前 APK 和 Pixel 8 的只读检查
 - 日期：2026-12-03
 - 本次没有改方案；未运行构建、测试或安装，只做了只读的 `adb devices`、`getprop`、`dumpsys package`、`aapt2`、`apkanalyzer` 检查
 
@@ -15,7 +15,7 @@
 
 ### `allowBackup=false` 不覆盖 Android 12+ 的设备间迁移
 
-- 位置：`doc/plans/tech-plan/2026-12-02-pr1-minimal-project.md` 的「核心目标」「应用身份与清单」「产物检查」；`doc/AutoDroid-应用架构.md` 的 Key Decision 20、R10；`2026-12-03-pr11-keystore-verified-apps.md` 的「`allowBackup=false` 已经在 PR1 固定，密钥不进入备份」
+- 位置：`doc/plans/tech-plan/2026-12-02-pr1-minimal-project.md` 的「核心目标」「应用身份与清单」「产物检查」；`doc/架构/V1.0/AutoDroid-应用架构.md` 的 Key Decision 20、R10；`2026-12-03-pr11-keystore-verified-apps.md` 的「`allowBackup=false` 已经在 PR1 固定，密钥不进入备份」
 - 问题：`android:allowBackup="false"` 只关闭云备份。Android 12 起，targetSdk 31+ 的应用在 D2D 迁移中会忽略这个属性（AOSP `BackupEligibilityRules` 的兼容变更 `IGNORE_ALLOW_BACKUP_IN_D2D`；Android 12 行为变更把 D2D 交给 `android:dataExtractionRules`）。PR1 的清单没有 `dataExtractionRules`，也没有 `<device-transfer>` 排除项，默认会转移全部私有文件。计划的产物检查只验证 `allowBackup=false`，所以会通过，但 PR3 的日志和 PR11 的 API 密钥在 D2D 时会一起被带走；架构的「应用不参与自动备份」和 PR11 的「密钥不进入备份」在这条路径上不成立。未在本机做 D2D 实测，这是 AOSP 默认行为。
 - 风险：中；PR1 空应用没有数据，风险在 PR3/PR11 写入日志和密钥后出现，但清单边界在 PR1 固定，且架构 R10 是高危项
 - 处理：必须改

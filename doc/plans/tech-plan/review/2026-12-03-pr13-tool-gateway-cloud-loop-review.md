@@ -1,7 +1,7 @@
 # PR13 工具网关、云端循环与通知栏停止 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「总体结构」「一次任务的时序 / 云端多步」「任务状态机」「停止原因」「屏幕模型」「工具与模型协议」「本地技能」「首次使用检查」「失败语义」「延迟预算」「API / 接口」「安全与隐私」「可观察性」「交付与回滚」「PR Plan / PR 13」和 Key Decisions 6、7、9、12、13、14、16、18、21、22；`2026-12-03-pr4-dump-perception.md`、`2026-12-03-pr5-safety-gate.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr8-accessibility-confirmation.md`、`2026-12-03-pr10-text-target-resolution.md`、`2026-12-03-pr11-keystore-verified-apps.md`、`2026-12-03-pr12-deepseek-client.md`、`2026-12-03-pr14-five-fixed-tasks.md`、`2026-12-03-pr15-floating-ball.md`；当前 `task/StopController.kt`、`task/StopReason.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`AndroidManifest.xml`；Android 官方前台服务启动限制与 `specialUse` 类型文档
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「总体结构」「一次任务的时序 / 云端多步」「任务状态机」「停止原因」「屏幕模型」「工具与模型协议」「本地技能」「首次使用检查」「失败语义」「延迟预算」「API / 接口」「安全与隐私」「可观察性」「交付与回滚」「PR Plan / PR 13」和 Key Decisions 6、7、9、12、13、14、16、18、21、22；`2026-12-03-pr4-dump-perception.md`、`2026-12-03-pr5-safety-gate.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr8-accessibility-confirmation.md`、`2026-12-03-pr10-text-target-resolution.md`、`2026-12-03-pr11-keystore-verified-apps.md`、`2026-12-03-pr12-deepseek-client.md`、`2026-12-03-pr14-five-fixed-tasks.md`、`2026-12-03-pr15-floating-ball.md`；当前 `task/StopController.kt`、`task/StopReason.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`AndroidManifest.xml`；Android 官方前台服务启动限制与 `specialUse` 类型文档
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle、测试或设备，也没有在 Pixel 8 上复核 `startForeground`、`PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 和通知栏权限的实际行为。只做了只读源码 / 文档核对和相邻 Plan 的契约核对。
 
@@ -15,7 +15,7 @@
 
 ### `type_text` 的动作后复查仍会进入结构指纹比较
 
-- 位置：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「工具网关契约 / 输入与输出」第 89、111 行、「云端循环与历史 / 一轮的顺序」第 239 行、「风险与决策 / `type_text` 的动作后复查已按架构执行」第 615 行；`doc/AutoDroid-应用架构.md` 的「一次任务的时序 / 云端多步」第 274 行和「停止原因 / `NoScreenChange`」第 411 行；`2026-12-03-pr10-text-target-resolution.md` 的「风险与决策 / `type_text` 的动作后复查不参与指纹」第 307 行；`2026-12-03-pr14-five-fixed-tasks.md` 的 T5 第 155 行
+- 位置：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「工具网关契约 / 输入与输出」第 89、111 行、「云端循环与历史 / 一轮的顺序」第 239 行、「风险与决策 / `type_text` 的动作后复查已按架构执行」第 615 行；`doc/架构/V1.0/AutoDroid-应用架构.md` 的「一次任务的时序 / 云端多步」第 274 行和「停止原因 / `NoScreenChange`」第 411 行；`2026-12-03-pr10-text-target-resolution.md` 的「风险与决策 / `type_text` 的动作后复查不参与指纹」第 307 行；`2026-12-03-pr14-five-fixed-tasks.md` 的 T5 第 155 行
 - 问题：`ToolOutcome.ActionCompleted` 只有一个 `changesScreen: Boolean`，计划明确把 `tap_node`、`type_text`、`press_key`、`launch_app` 都设为 `true`。第 239 行随后写「`ActionCompleted(changesScreen=true)`：……复查允许后比较动作前和复查的结构指纹；相同则 `NoScreenChange` 停止」，只在同一段末尾补了一句「`type_text` 仍做复查观察，但不参与指纹比较」。`ActionCompleted` 没有第二个字段或工具名例外，引擎无法在不看 `call.name` 的情况下区分 `type_text`；按第 239 行的字面顺序实现，成功写入「晚安」后结构指纹仍是同一屏（指纹不比较 text），任务会以 `NoScreenChange` 停止。计划自己在 `TaskEngineCloudTest` 的「复查」行写「`type_text` 的读回成功不被指纹误判」，但没有给出实现机制。
 - 风险：高；这是 PR14 的 T5 主路径。`ACTION_SET_TEXT` 成功、读回相等，仍会误报界面无变化并停止，用户看到的是「界面没有变化」，而不是「已写入」。
 - 处理：必须改
@@ -23,7 +23,7 @@
 
 ### 27 / 25 / 25 的算术让 `ActionLimit` 和 `ObservationLimit` 在云端循环里不可达
 
-- 位置：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「预算与 27 / 25 / 25」第 255–269 行、「JVM 测试 / `TaskEngineCloudTest` 动作预算」第 552 行、「观察预算」第 553 行、「终态原因」第 558 行；`doc/AutoDroid-应用架构.md` 的「停止原因 / 计数段」第 418 行；`2026-12-03-pr7-tier1-task-engine-wlan.md` 的「预算」第 230–236 行
+- 位置：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「预算与 27 / 25 / 25」第 255–269 行、「JVM 测试 / `TaskEngineCloudTest` 动作预算」第 552 行、「观察预算」第 553 行、「终态原因」第 558 行；`doc/架构/V1.0/AutoDroid-应用架构.md` 的「停止原因 / 计数段」第 418 行；`2026-12-03-pr7-tier1-task-engine-wlan.md` 的「预算」第 230–236 行
 - 问题：预算表说请求 25 次、动作 25 次、普通观察 26 次；但 `RequestLimit` 是每次 `DeepSeekClient.complete` 一次，首轮 seed 是本地的、不计请求。每个动作必须由一次模型响应给出，25 次请求最多给出 25 个动作，之后还需要第 26 次请求才能拿到 `done`；因此一个正常完成的任务最多执行 24 个动作，25 个动作的路径会在动作之后停 `RequestLimit`，而不是 `ActionLimit`。同理，普通观察最多是 seed 1 次加 25 次模型轮次的观察，共 26 次；第 27 次普通观察需要第 26 次请求，已经被 `RequestLimit` 挡住，`ObservationLimit` 也没有生产者。`TaskEngineCloudTest` 的「第 25 个动作后还要动作 → 第 26 个 `ActionLimit`」和「普通观察 26 次后 `get_screen` / UI 动作 / `done`」都不可能到达：要拿到第 26 个动作或第 27 次观察，先要过第 26 次请求，实际终态是 `RequestLimit`。另外计划在动作之前检查观察额度并停 `ObservationLimit`，状态还在 `ExecutingTool`；架构的「执行工具 → 停止」只列 `ActionLimit`，`ObservationLimit` 只在「观察 → 停止」出现，状态归属也需要写明。
 - 风险：中；终态原因表和「每个原因一条」的引擎测试会出现假覆盖，实施者要么写死不可达的分支，要么为了让测试通过私自放宽 25 次请求，违背架构。整个 27 = 1 + 25 + 1 的预算说明在云端路径上不成立。
 - 处理：必须改
@@ -47,7 +47,7 @@
 
 ### `RepeatedFailure` 对非法参数使用原始 JSON 作为目标键，且成功不重置
 
-- 位置：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「错误分类与第一次 / 第二次 / 目标键」第 182–199 行、「一轮的顺序 / 第一次与第二次」第 198–201 行；`doc/AutoDroid-应用架构.md` 的「停止原因 / 同一失败的定义」第 420 行
+- 位置：`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「错误分类与第一次 / 第二次 / 目标键」第 182–199 行、「一轮的顺序 / 第一次与第二次」第 198–201 行；`doc/架构/V1.0/AutoDroid-应用架构.md` 的「停止原因 / 同一失败的定义」第 420 行
 - 问题：目标键表把「未知工具、参数错误、摘要超长」定义为「工具名加原始 `argumentsJson`」。模型把 `{"id":0}` 改成 `{"id": 0}`（多一个空格）或改字段顺序，语义完全相同、错误类别仍然相同，但原始字符串不同，按这张表就是「新的目标」，第一次错误再次只回文本；模型可以这样一直改到 `RequestLimit`，`RepeatedFailure` 不会触发。架构说「同一失败」是工具名、解析后的目标和错误类别相同，并明确「模型改写说法不算新的尝试」；没有解析后目标时，原始 JSON 不是稳定的目标，应该用工具名 + `errorCode`（或规范化后的 JSON）作为键。计划也没有定义成功动作是否清除失败记录：同一 `(tool,target,kind)` 在中间成功一次之后再来一次，是第二次停止还是重新第一次，`TaskEngineCloudTest` 的「第二次错误」只覆盖连续两次完全相同的输入。
 - 风险：中；提示注入或模型参数抖动可以让同一非法调用绕过第二次停止，堆到请求上限；「同一失败第二次」的承诺不成立。
 - 处理：必须改
@@ -119,7 +119,7 @@
 
 ### 「重复观察」没有独立的引擎测试
 
-- 位置：`doc/AutoDroid-应用架构.md` 的「PR 13 — 工具网关、云端状态机、通知栏停止」第 1158 行；`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「JVM 测试」第 530–568 行
+- 位置：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR 13 — 工具网关、云端状态机、通知栏停止」第 1158 行；`doc/plans/tech-plan/2026-12-03-pr13-tool-gateway-cloud-loop.md` 的「JVM 测试」第 530–568 行
 - 问题：架构 PR13 的验收明确要求「重复观察」，PR13 的测试表只有 `TaskEngineCloudTest` 完成用例里的一个 `get_screen`，没有「连续两次 `get_screen`」「同一屏重复观察」的用例。`get_screen` 分支与动作后复查不同：它不比较结构指纹，每次占一次普通观察和一次请求；如果实现误把 `get_screen` 也送进 `NoScreenChange`，或第二次 `get_screen` 没有替换 store，现有测试不会失败。
 - 风险：低；重复观察是架构点名的测试项，缺一条会让 `get_screen` 分支的保护变弱。
 - 处理：建议修

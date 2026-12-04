@@ -1,6 +1,6 @@
 # AutoDroid API 密钥存储与检查清单 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 11 — 密钥存储、检查清单的密钥和已验证应用」，以及正文的「首次使用检查」「设置」「数据存放、保留与删除」「API / 接口」「安全与隐私」「风险」R10 / R15、Key Decisions 10 / 15；`LocalData`、`KeystoreAliasEraser`、`LocalDataEraser` 以 `doc/plans/tech-plan/2026-12-02-pr3-local-log-stop-delete.md` 为准，`VerifiedApps` 以 `2026-12-03-pr6-verified-command-executor.md` 为准，检查清单的无障碍行和 `StatusText` 以 `2026-12-03-pr8-accessibility-confirmation.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 11 — 密钥存储、检查清单的密钥和已验证应用」，以及正文的「首次使用检查」「设置」「数据存放、保留与删除」「API / 接口」「安全与隐私」「风险」R10 / R15、Key Decisions 10 / 15；`LocalData`、`KeystoreAliasEraser`、`LocalDataEraser` 以 `doc/plans/tech-plan/2026-12-02-pr3-local-log-stop-delete.md` 为准，`VerifiedApps` 以 `2026-12-03-pr6-verified-command-executor.md` 为准，检查清单的无障碍行和 `StatusText` 以 `2026-12-03-pr8-accessibility-confirmation.md` 为准；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

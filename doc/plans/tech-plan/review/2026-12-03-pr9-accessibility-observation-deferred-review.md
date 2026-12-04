@@ -1,7 +1,7 @@
 # PR9 无障碍观察（延后，可选） Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr9-accessibility-observation-deferred.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「概述」「总体结构」「一次任务的时序 / 云端多步」「屏幕模型」「工具与模型协议」「失败语义」「延迟预算」「可观察性」「数据存放、保留与删除」「风险 R13」「Key Decisions 21」「PR Plan / PR 9、PR 10、PR 13、PR 14」；`2026-12-03-pr4-dump-perception.md`（`Observation`、`ScreenNode`、`ObservationStore`、`ScreenDumper`）、`2026-12-03-pr5-safety-gate.md`（`SafetyGate`、`withoutNotificationText`、`NODE_LIMIT`）、`2026-12-03-pr8-accessibility-confirmation.md`（`TextInputService`、服务配置、`TextInputServiceConfigTest`）、`2026-12-03-pr10-text-target-resolution.md`（`type_text` 映射）、`2026-12-03-pr13-tool-gateway-cloud-loop.md`（`observe()`、`get_screen` 日志、`model` 行）、`2026-12-03-pr14-five-fixed-tasks.md`（五条任务的动作数、终点和执行记录）；当前 `app/src/main` 的 `LogLine.kt`、`LogEvent.kt`、`AndroidManifest.xml` 和文件清单
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「概述」「总体结构」「一次任务的时序 / 云端多步」「屏幕模型」「工具与模型协议」「失败语义」「延迟预算」「可观察性」「数据存放、保留与删除」「风险 R13」「Key Decisions 21」「PR Plan / PR 9、PR 10、PR 13、PR 14」；`2026-12-03-pr4-dump-perception.md`（`Observation`、`ScreenNode`、`ObservationStore`、`ScreenDumper`）、`2026-12-03-pr5-safety-gate.md`（`SafetyGate`、`withoutNotificationText`、`NODE_LIMIT`）、`2026-12-03-pr8-accessibility-confirmation.md`（`TextInputService`、服务配置、`TextInputServiceConfigTest`）、`2026-12-03-pr10-text-target-resolution.md`（`type_text` 映射）、`2026-12-03-pr13-tool-gateway-cloud-loop.md`（`observe()`、`get_screen` 日志、`model` 行）、`2026-12-03-pr14-five-fixed-tasks.md`（五条任务的动作数、终点和执行记录）；当前 `app/src/main` 的 `LogLine.kt`、`LogEvent.kt`、`AndroidManifest.xml` 和文件清单
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle、设备测试或 adb，只做了只读文档 / 代码核对；Plan 里的设备测量数字未复核。
 

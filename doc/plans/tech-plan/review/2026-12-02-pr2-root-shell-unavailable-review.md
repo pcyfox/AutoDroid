@@ -1,7 +1,7 @@
 # PR2 进程内 root shell 与不可用状态 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-02-pr2-root-shell-unavailable.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR 2」「进程与线程」「失败语义」「延迟预算」「首次使用检查」「Key Decisions」；PR3/PR7 的停止边界；`app/src/main/java/com/autodroid/assistant/` 的 `exec/RootShell.kt`、`exec/ShellRunner.kt`、`exec/ShellResult.kt`、`probe/DeviceProbe.kt`、`probe/DeviceStatus.kt`、`ui/MainActivity.kt`、`ui/StatusTexts.kt`、`AutoDroidApp.kt`、`res/values/strings.xml`、`res/layout/activity_main.xml`、`AndroidManifest.xml`；JVM/设备测试；libsu `core-6.0.0.aar` 的 `Shell`、`Shell.Builder`、`BuilderImpl`、`ShellImpl`、`MainShell`、`ResultFuture`、`JobTask`、`StreamGobbler` 字节码；Pixel 8 只读 `adb` 事实
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR 2」「进程与线程」「失败语义」「延迟预算」「首次使用检查」「Key Decisions」；PR3/PR7 的停止边界；`app/src/main/java/com/autodroid/assistant/` 的 `exec/RootShell.kt`、`exec/ShellRunner.kt`、`exec/ShellResult.kt`、`probe/DeviceProbe.kt`、`probe/DeviceStatus.kt`、`ui/MainActivity.kt`、`ui/StatusTexts.kt`、`AutoDroidApp.kt`、`res/values/strings.xml`、`res/layout/activity_main.xml`、`AndroidManifest.xml`；JVM/设备测试；libsu `core-6.0.0.aar` 的 `Shell`、`Shell.Builder`、`BuilderImpl`、`ShellImpl`、`MainShell`、`ResultFuture`、`JobTask`、`StreamGobbler` 字节码；Pixel 8 只读 `adb` 事实
 - 日期：2026-12-03
 - 本次没有改方案；用只读 `adb` 核对了 Pixel 8 的 `ro.build.display.id`、SDK、`getenforce`、`su --mount-master -c id` 和 Magisk `policies`，未重跑构建、测试或界面
 

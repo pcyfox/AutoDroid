@@ -1,7 +1,7 @@
 # PR5 安全闸 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr5-safety-gate.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「屏幕模型」「任务状态机 / 停止原因」「失败语义」「安全与隐私」「数据存放、保留与删除」「API / 接口」（`SafetyGate`、`SafetyVerdict`、`Observation`、`ScreenNode`）「PR Plan / PR 5」；`2026-12-03-pr4-dump-perception.md`（`Observation`、`ScreenNode`、`isHollow`、`ScreenDumper`）、`2026-12-03-pr6-verified-command-executor.md`（执行器错误与停止原因映射）、`2026-12-03-pr7-tier1-task-engine-wlan.md`（观察、安全闸与去文字的调用顺序）、`2026-12-03-pr10-text-target-resolution.md`（`InputChannelUnavailable`）、`2026-12-03-pr13-tool-gateway-cloud-loop.md`（`observe()`、`screenText`、安全闸拒绝）；当前 `task/StopReason.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`AutoDroidApp.kt`、`ui/MainActivity.kt`、`app/build.gradle.kts`、`AndroidManifest.xml` 和 JVM 测试；AOSP `AccessibilityNodeInfoDumper` 的 `<node>` 属性写法和 `uiautomator dump` 的输出形状
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「屏幕模型」「任务状态机 / 停止原因」「失败语义」「安全与隐私」「数据存放、保留与删除」「API / 接口」（`SafetyGate`、`SafetyVerdict`、`Observation`、`ScreenNode`）「PR Plan / PR 5」；`2026-12-03-pr4-dump-perception.md`（`Observation`、`ScreenNode`、`isHollow`、`ScreenDumper`）、`2026-12-03-pr6-verified-command-executor.md`（执行器错误与停止原因映射）、`2026-12-03-pr7-tier1-task-engine-wlan.md`（观察、安全闸与去文字的调用顺序）、`2026-12-03-pr10-text-target-resolution.md`（`InputChannelUnavailable`）、`2026-12-03-pr13-tool-gateway-cloud-loop.md`（`observe()`、`screenText`、安全闸拒绝）；当前 `task/StopReason.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`AutoDroidApp.kt`、`ui/MainActivity.kt`、`app/build.gradle.kts`、`AndroidManifest.xml` 和 JVM 测试；AOSP `AccessibilityNodeInfoDumper` 的 `<node>` 属性写法和 `uiautomator dump` 的输出形状
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle、设备测试、安装或任何改变手机状态的命令，只做了只读代码 / 文档核对和 AOSP dump 格式的来源核对
 

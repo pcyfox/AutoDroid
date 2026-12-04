@@ -1,7 +1,7 @@
 # PR8 无障碍三项确认 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr8-accessibility-confirmation.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR 8」「首次使用检查」「数据存放、保留与删除」「安全与隐私」「设置」「模块」「进程与线程」「API / 接口」「数据模型」「失败语义」，Key Decisions 3、4、21；PR3 的 `LocalData` / `LocalDataEraser`；PR6 的构建号；PR7 的任务页与 `ApiKeyMissing`；PR10 的 `TextInputSession` / `AccessibilityTextInputSession` / `InputChannelUnavailable`；PR11 的 `StatusText` 与删除文案；PR13 的 `CloudEntry` / 前台服务；当前 `AndroidManifest.xml`、`app/build.gradle.kts`、`data/LocalData.kt`、`data/LocalDataEraser.kt`、`AutoDroidApp.kt`、`ui/StatusTexts.kt`、`ui/MainActivity.kt`、`ui/SettingsActivity.kt`、`res/values/strings.xml` 和布局；`android-37.0/android.jar` 的 `javap` 核对 `RoleManager`、`AccessibilityServiceInfo`、`AccessibilityNodeInfo`；只读 adb 核对 `ro.build.display.id` / `ro.build.version.sdk`
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR 8」「首次使用检查」「数据存放、保留与删除」「安全与隐私」「设置」「模块」「进程与线程」「API / 接口」「数据模型」「失败语义」，Key Decisions 3、4、21；PR3 的 `LocalData` / `LocalDataEraser`；PR6 的构建号；PR7 的任务页与 `ApiKeyMissing`；PR10 的 `TextInputSession` / `AccessibilityTextInputSession` / `InputChannelUnavailable`；PR11 的 `StatusText` 与删除文案；PR13 的 `CloudEntry` / 前台服务；当前 `AndroidManifest.xml`、`app/build.gradle.kts`、`data/LocalData.kt`、`data/LocalDataEraser.kt`、`AutoDroidApp.kt`、`ui/StatusTexts.kt`、`ui/MainActivity.kt`、`ui/SettingsActivity.kt`、`res/values/strings.xml` 和布局；`android-37.0/android.jar` 的 `javap` 核对 `RoleManager`、`AccessibilityServiceInfo`、`AccessibilityNodeInfo`；只读 adb 核对 `ro.build.display.id` / `ro.build.version.sdk`
 - 日期：2026-12-03
 - 本次没有改方案；没有跑 Gradle 或设备测试。只做只读 adb 核对（`getprop`）和公开 SDK 的 `javap` 核对，没有安装、卸载、改设置或点开界面。
 

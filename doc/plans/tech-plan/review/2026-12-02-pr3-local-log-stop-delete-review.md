@@ -1,7 +1,7 @@
 # PR3 本机日志、停止标志与删除本机数据 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-02-pr3-local-log-stop-delete.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的 PR 3、数据存放、可观察性、停止原因、数据模型；当前 `AutoDroidApp`、`MainActivity`、清单和 `app/build.gradle.kts`
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的 PR 3、数据存放、可观察性、停止原因、数据模型；当前 `AutoDroidApp`、`MainActivity`、清单和 `app/build.gradle.kts`
 - 日期：2026-12-02
 - 本次没有改方案，也没有重跑设备和测试
 

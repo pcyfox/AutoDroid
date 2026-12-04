@@ -1,6 +1,6 @@
 # AutoDroid 五个固定任务与白天往返记录 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 14 — 五个固定任务与白天往返记录」，以及正文的「目标与非目标」「一次任务的时序 / 云端多步」「工具与模型协议」「本地技能」「交付与回滚」（五条筛选规则和 2–3 周估计）「待验证」（五条任务与白天往返）「延迟预算」「可观察性」和 Key Decision 18；已验证应用、命令目录和「不临时加包名」以 `doc/plans/tech-plan/2026-12-03-pr6-verified-command-executor.md` 为准，本地说法注册表和 `OpenWlan` 以 `2026-12-03-pr7-tier1-task-engine-wlan.md` 为准，云端循环、`done.summary`、`RequestLimit` / `ActionLimit`、前台服务和日志以 `2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 14 — 五个固定任务与白天往返记录」，以及正文的「目标与非目标」「一次任务的时序 / 云端多步」「工具与模型协议」「本地技能」「交付与回滚」（五条筛选规则和 2–3 周估计）「待验证」（五条任务与白天往返）「延迟预算」「可观察性」和 Key Decision 18；已验证应用、命令目录和「不临时加包名」以 `doc/plans/tech-plan/2026-12-03-pr6-verified-command-executor.md` 为准，本地说法注册表和 `OpenWlan` 以 `2026-12-03-pr7-tier1-task-engine-wlan.md` 为准，云端循环、`done.summary`、`RequestLimit` / `ActionLimit`、前台服务和日志以 `2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

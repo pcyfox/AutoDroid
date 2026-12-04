@@ -1,6 +1,6 @@
 # AutoDroid 无障碍观察（延后，可选）Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 9 — 无障碍观察（延后，可选）」、Key Decision 21，以及正文的「概述」「总体结构」「屏幕模型」「延迟预算」「风险」（R13）「可观察性」「数据存放、保留与删除」；`Observation`、`ObservationStore`、`ScreenDumper` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准，`SafetyGate`、`withoutNotificationText`、`NODE_LIMIT` 以 `2026-12-03-pr5-safety-gate.md` 为准，服务声明和最小读取接口以 `2026-12-03-pr8-accessibility-confirmation.md` 为准；启动数据来自 PR14 的执行记录；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 9 — 无障碍观察（延后，可选）」、Key Decision 21，以及正文的「概述」「总体结构」「屏幕模型」「延迟预算」「风险」（R13）「可观察性」「数据存放、保留与删除」；`Observation`、`ObservationStore`、`ScreenDumper` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准，`SafetyGate`、`withoutNotificationText`、`NODE_LIMIT` 以 `2026-12-03-pr5-safety-gate.md` 为准，服务声明和最小读取接口以 `2026-12-03-pr8-accessibility-confirmation.md` 为准；启动数据来自 PR14 的执行记录；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：AutoDroid Owner（待指定）
 - 日期：2026-12-03
 - Related Coding Plans：无（本 Plan 只记录延后与启动条件；启动时另写实现 Plan）

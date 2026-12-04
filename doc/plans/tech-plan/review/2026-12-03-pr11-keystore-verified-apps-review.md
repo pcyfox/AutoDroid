@@ -1,7 +1,7 @@
 # PR11 API 密钥存储与检查清单 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr11-keystore-verified-apps.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 11」「首次使用检查」「设置」「数据存放、保留与删除」「API / 接口」「安全与隐私」「风险」R10 / R15、Key Decisions 10 / 15 / 20；`2026-12-02-pr3-local-log-stop-delete.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr8-accessibility-confirmation.md`、`2026-12-03-pr12-deepseek-client.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr16-push-to-talk-tts.md`；当前 `data/LocalData.kt`、`data/KeystoreAliasEraser.kt`、`data/LocalDataEraser.kt`、`ui/SettingsActivity.kt`、`ui/StatusTexts.kt`、`ui/MainActivity.kt`、`AutoDroidApp.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`、`res/values/strings.xml`、布局和 JVM / androidTest；`review/2026-12-02-pr1-minimal-project-review.md` 的 D2D 结论
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 11」「首次使用检查」「设置」「数据存放、保留与删除」「API / 接口」「安全与隐私」「风险」R10 / R15、Key Decisions 10 / 15 / 20；`2026-12-02-pr3-local-log-stop-delete.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr8-accessibility-confirmation.md`、`2026-12-03-pr12-deepseek-client.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr16-push-to-talk-tts.md`；当前 `data/LocalData.kt`、`data/KeystoreAliasEraser.kt`、`data/LocalDataEraser.kt`、`ui/SettingsActivity.kt`、`ui/StatusTexts.kt`、`ui/MainActivity.kt`、`AutoDroidApp.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`、`res/values/strings.xml`、布局和 JVM / androidTest；`review/2026-12-02-pr1-minimal-project-review.md` 的 D2D 结论
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle、测试或设备，只做只读代码 / 文档核对；Plan 记录的 2026-12-03 设备事实（应用私有目录没有 `files/secrets`）和 StrongBox / TEE 的实际落点没有复核
 
@@ -39,7 +39,7 @@
 
 ### 检查清单的云端入口条件少写通知栏停止
 
-- 位置：Plan 的「检查清单」第 213 行；`doc/AutoDroid-应用架构.md` 第 213 行；PR13 Plan 第 372-379 行
+- 位置：Plan 的「检查清单」第 213 行；`doc/架构/V1.0/AutoDroid-应用架构.md` 第 213 行；PR13 Plan 第 372-379 行
 - 问题：架构和 PR13 的入口条件是三项：密钥已保存、无障碍 `Confirmed`、通知栏停止可用（`POST_NOTIFICATIONS` 已授予且通知开关 / 渠道未挡）。PR11 第 213 行只写「`ApiKeyStore.state == Saved` 是密钥那一半；另一半是 PR8 的 `A11yConfirmationState.Confirmed`。两者都为真之前，云端入口不出现」，漏掉通知栏停止。PR11 自己不画入口，但这句话会被当成 PR13 的契约；按它实现，密钥和无障碍都满足时就会画出入口，绕过通知栏停止。
 - 风险：中；云端入口可能在通知栏停止不可用时出现，违反架构第 213 行和 PR13 的 `cloudEntryBlocker`；PR11 的 Plan 与 PR13 的判定顺序不一致。
 - 处理：必须改

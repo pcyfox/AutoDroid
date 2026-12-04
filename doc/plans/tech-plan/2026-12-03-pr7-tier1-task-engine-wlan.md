@@ -1,6 +1,6 @@
 # AutoDroid 第一档任务引擎与 WLAN 过程 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 7 — 第一档任务引擎与 WLAN 过程」，以及正文的「总体结构」「一次任务的时序」「本地技能命中」「任务状态机」「停止原因」「屏幕模型」「工具与模型协议」（`tap_node`、`press_key`、`launch_app`）「本地技能」「首次使用检查」「设置」「数据存放、保留与删除」「失败语义」「可观察性」「延迟预算」「API / 接口」（`TaskState`、`TaskRequest`、`TaskTerminal`、`TaskEngine`）、Key Decisions 12、13、14、18、21、22；`Observation`、`ObservationStore`、`ScreenDumper` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准，`SafetyGate`、`SafetyVerdict`、`withoutNotificationText` 以 `2026-12-03-pr5-safety-gate.md` 为准，`CommandExecutor`、`ExecError`、命令目录和已验证应用以 `2026-12-03-pr6-verified-command-executor.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 7 — 第一档任务引擎与 WLAN 过程」，以及正文的「总体结构」「一次任务的时序」「本地技能命中」「任务状态机」「停止原因」「屏幕模型」「工具与模型协议」（`tap_node`、`press_key`、`launch_app`）「本地技能」「首次使用检查」「设置」「数据存放、保留与删除」「失败语义」「可观察性」「延迟预算」「API / 接口」（`TaskState`、`TaskRequest`、`TaskTerminal`、`TaskEngine`）、Key Decisions 12、13、14、18、21、22；`Observation`、`ObservationStore`、`ScreenDumper` 以 `doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md` 为准，`SafetyGate`、`SafetyVerdict`、`withoutNotificationText` 以 `2026-12-03-pr5-safety-gate.md` 为准，`CommandExecutor`、`ExecError`、命令目录和已验证应用以 `2026-12-03-pr6-verified-command-executor.md` 为准；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

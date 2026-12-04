@@ -1,6 +1,6 @@
 # AutoDroid DeepSeek 客户端 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 12 — DeepSeek 客户端」，以及正文的「工具与模型协议」「一次任务的时序 / 云端多步」「任务状态机 / 停止原因」「API / 接口」「安全与隐私」「延迟预算」「待验证」（DeepSeek 真实请求 spike）、Key Decisions 6、9；`ApiKeyStore.load`、`ApiKeyStore.state` 和密钥调用方边界以 `doc/plans/tech-plan/2026-12-03-pr11-keystore-verified-apps.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 12 — DeepSeek 客户端」，以及正文的「工具与模型协议」「一次任务的时序 / 云端多步」「任务状态机 / 停止原因」「API / 接口」「安全与隐私」「延迟预算」「待验证」（DeepSeek 真实请求 spike）、Key Decisions 6、9；`ApiKeyStore.load`、`ApiKeyStore.state` 和密钥调用方边界以 `doc/plans/tech-plan/2026-12-03-pr11-keystore-verified-apps.md` 为准；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

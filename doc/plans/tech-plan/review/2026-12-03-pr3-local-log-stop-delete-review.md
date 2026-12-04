@@ -1,7 +1,7 @@
 # PR3 本机日志、停止标志与删除本机数据 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-02-pr3-local-log-stop-delete.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 3」「数据存放、保留与删除」「可观察性」「停止原因」「数据模型」「设置」；PR7、PR8、PR11、PR13、PR14、PR16 计划；当前 `log/`、`task/`、`data/`、`AutoDroidApp`、`ui/`、`AndroidManifest.xml`、`strings.xml`、`build.gradle.kts` 及 JVM / androidTest；旧评审 `review/2026-12-02-pr3-local-log-stop-delete-review.md` 仅作背景，其 `ATOMIC_MOVE` 必改不成立，本次没有沿用
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 3」「数据存放、保留与删除」「可观察性」「停止原因」「数据模型」「设置」；PR7、PR8、PR11、PR13、PR14、PR16 计划；当前 `log/`、`task/`、`data/`、`AutoDroidApp`、`ui/`、`AndroidManifest.xml`、`strings.xml`、`build.gradle.kts` 及 JVM / androidTest；旧评审 `review/2026-12-02-pr3-local-log-stop-delete-review.md` 仅作背景，其 `ATOMIC_MOVE` 必改不成立，本次没有沿用
 - 日期：2026-12-03
 - 本次没有改方案；没有重跑 Gradle 或设备测试，只做了只读代码 / 文档核对和一条不改变设备状态的 `adb shell` 参数传递实验
 

@@ -1,6 +1,6 @@
 # AutoDroid 悬浮球 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 15 — 悬浮球」，以及正文的「总体结构 / 进程与线程」「一次任务的时序」「任务状态机」「停止原因」「失败语义」「安全与隐私」「设置」「交付与回滚」和 Key Decisions 13、17、18；`TaskEngine`、`StopController`、停止路径和任务页以 `doc/plans/tech-plan/2026-12-03-pr7-tier1-task-engine-wlan.md` 为准，`TaskEngine.stop`、通知栏停止、前台服务、`EmergencyStop` 和暂停边界以 `2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准，固定任务清单以 `2026-12-03-pr14-five-fixed-tasks.md` 为准；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 15 — 悬浮球」，以及正文的「总体结构 / 进程与线程」「一次任务的时序」「任务状态机」「停止原因」「失败语义」「安全与隐私」「设置」「交付与回滚」和 Key Decisions 13、17、18；`TaskEngine`、`StopController`、停止路径和任务页以 `doc/plans/tech-plan/2026-12-03-pr7-tier1-task-engine-wlan.md` 为准，`TaskEngine.stop`、通知栏停止、前台服务、`EmergencyStop` 和暂停边界以 `2026-12-03-pr13-tool-gateway-cloud-loop.md` 为准，固定任务清单以 `2026-12-03-pr14-five-fixed-tasks.md` 为准；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

@@ -1,7 +1,7 @@
 # PR7 第一档任务引擎与 WLAN 过程 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr7-tier1-task-engine-wlan.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「总体结构 / 进程与线程」「模块」「一次任务的时序」「本地技能命中」「任务状态机」「停止原因」「屏幕模型」「工具与模型协议」「本地技能」「首次使用检查」「设置」「数据存放、保留与删除」「失败语义」「延迟预算」「API / 接口」「可观察性」「数据模型」「PR Plan / PR 7」「Key Decisions 12、13、14、18、21、22」；`2026-12-02-pr3-local-log-stop-delete.md`、`2026-12-03-pr4-dump-perception.md`、`2026-12-03-pr5-safety-gate.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr15-floating-ball.md`、`2026-12-03-pr16-push-to-talk-tts.md`；当前 `task/StopController.kt`、`task/StopReason.kt`、`data/LocalData.kt`、`data/LocalDataEraser.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`log/UncaughtExceptionLogger.kt`、`AutoDroidApp.kt`、`exec/RootShell.kt`、`probe/DeviceProbe.kt`、`ui/MainActivity.kt`、`ui/SettingsActivity.kt` 及现有 JVM / androidTest
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「总体结构 / 进程与线程」「模块」「一次任务的时序」「本地技能命中」「任务状态机」「停止原因」「屏幕模型」「工具与模型协议」「本地技能」「首次使用检查」「设置」「数据存放、保留与删除」「失败语义」「延迟预算」「API / 接口」「可观察性」「数据模型」「PR Plan / PR 7」「Key Decisions 12、13、14、18、21、22」；`2026-12-02-pr3-local-log-stop-delete.md`、`2026-12-03-pr4-dump-perception.md`、`2026-12-03-pr5-safety-gate.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr15-floating-ball.md`、`2026-12-03-pr16-push-to-talk-tts.md`；当前 `task/StopController.kt`、`task/StopReason.kt`、`data/LocalData.kt`、`data/LocalDataEraser.kt`、`log/LogEvent.kt`、`log/LogLine.kt`、`log/UncaughtExceptionLogger.kt`、`AutoDroidApp.kt`、`exec/RootShell.kt`、`probe/DeviceProbe.kt`、`ui/MainActivity.kt`、`ui/SettingsActivity.kt` 及现有 JVM / androidTest
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle、测试或设备，只做了只读源码与文档核对。WLAN 选择器的 2026-12-02 / 12-03 设备事实按计划已记录处理，未重新上机核对（未复核）。
 
@@ -39,7 +39,7 @@
 
 ### 过期编号的引擎测试没有注入点，且与架构 PR7 的第一次 / 第二次要求冲突
 
-- 位置：同文件的「执行器的结果 / 过期编号」（第 225 行）、「核心验证 / JVM 测试」的 `TaskEngineTest` 过期编号和动作后替换两行（第 391–392 行）；`doc/AutoDroid-应用架构.md` 的 PR 7 说明（第 1122 行）
+- 位置：同文件的「执行器的结果 / 过期编号」（第 225 行）、「核心验证 / JVM 测试」的 `TaskEngineTest` 过期编号和动作后替换两行（第 391–392 行）；`doc/架构/V1.0/AutoDroid-应用架构.md` 的 PR 7 说明（第 1122 行）
 - 问题：`OpenWlan` 的编号都从当前传入的观察里选，`startProcedure` 只接受注册过的过程名，`runTask(procedure)` 是私有方法，`TaskEngine` 的构造参数里没有 `procedure` 或 `LocalProcedure` 注入点，`ObservationStore` 是 final 类。因此 `TaskEngineTest` 的「用当前观察里不存在的编号走一次」没有产生路径；引擎层唯一能产生 `NodeIdExpired` 的方式是让假 `dumpsys` 返回与目标节点不同的前台包（`ForegroundMismatch`），计划没有这样写。同一张表的「动作后替换」也有同样的问题：如果新观察仍然有 1..N 的节点，旧编号会解析成新节点，执行器会走前台包核对并点击，假 shell 里就会出现 `input tap`，和「旧编号查不到、没有 `input tap`」的预期相反；必须让新观察的节点数少于旧编号，才能成立。另外架构 PR7 明确要求「单元测试覆盖……过期编号的第一次和第二次」，计划第 225 行和测试行都说第一档没有第一次 / 第二次、留给 PR13；这是对架构验收项的偏离，计划没有在「风险与决策」里记录需要同步架构。
 - 风险：中；一个必须覆盖的终态原因和架构 PR7 的验收项没有可运行用例；实现者要么加临时测试接口，要么跳过；动作后替换的断言可能因编号复用而误判
 - 处理：必须改
@@ -55,7 +55,7 @@
 
 ### 已开 WLAN 的收尾读失败记 `DumpFailed`，与架构的 `TrailingObservationFailed` 不一致
 
-- 位置：同文件的「观察、安全闸与动作 / 收尾观察」（第 227 行）、「风险与决策 / `TrailingObservationFailed` 的底层原因和收尾口径」（第 460 行）；`doc/AutoDroid-应用架构.md` 的「停止原因」`TrailingObservationFailed` 行（第 414 行）和「本地技能命中」（第 220 行）
+- 位置：同文件的「观察、安全闸与动作 / 收尾观察」（第 227 行）、「风险与决策 / `TrailingObservationFailed` 的底层原因和收尾口径」（第 460 行）；`doc/架构/V1.0/AutoDroid-应用架构.md` 的「停止原因」`TrailingObservationFailed` 行（第 414 行）和「本地技能命中」（第 220 行）
 - 问题：架构写「`done` 或过程结束时的再读失败」终态是 `TrailingObservationFailed`，本地技能段也写「收尾观察失败进入失败……终态记 `TrailingObservationFailed`，同一条日志带上底层的 `DumpFailed`」。计划让「开关本来就开着」这条路径的最后一次读取失败记 `DumpFailed`，理由是读之前无法判断它是完成读还是点开关行前的预检。这个理由解释了 `isConfirming()` 的局限，但架构的停止原因表没有这条例外；同一次「过程最后一次读取」失败会因为 WLAN 原来开没开而报两个不同原因，任务页和日志的原因也就不可比。计划的风险段只写了这一条决定，没有同步架构。
 - 风险：中；终态原因和架构停止原因表不一致，验收时无法判断 `DumpFailed` 是漏了 `TrailingObservationFailed` 还是有意选择；用户看到的原因取决于进入过程时的 WLAN 状态
 - 处理：建议修

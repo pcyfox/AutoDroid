@@ -1,7 +1,7 @@
 # PR4 dump 感知与屏幕模型 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr4-dump-perception.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「进程与线程」「模块」「屏幕模型」「数据存放、保留与删除」「失败语义」「延迟预算」「API / 接口」「PR Plan / PR 4」；`2026-12-03-pr5-safety-gate.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr10-text-target-resolution.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`；当前 `AutoDroidApp.kt`、`exec/RootShell.kt`、`ShellRunner.kt`、`ShellResult.kt`、`ui/MainActivity.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`；设备只读核对（Pixel 8 `CP3A.261005.005`、`getenforce`、`u:r:magisk:s0`、`cache/probe.xml` 的属主 / 标签 / `run-as head`、`restorecon -n -v`）
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「进程与线程」「模块」「屏幕模型」「数据存放、保留与删除」「失败语义」「延迟预算」「API / 接口」「PR Plan / PR 4」；`2026-12-03-pr5-safety-gate.md`、`2026-12-03-pr6-verified-command-executor.md`、`2026-12-03-pr7-tier1-task-engine-wlan.md`、`2026-12-03-pr10-text-target-resolution.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`；当前 `AutoDroidApp.kt`、`exec/RootShell.kt`、`ShellRunner.kt`、`ShellResult.kt`、`ui/MainActivity.kt`、`AndroidManifest.xml`、`app/build.gradle.kts`；设备只读核对（Pixel 8 `CP3A.261005.005`、`getenforce`、`u:r:magisk:s0`、`cache/probe.xml` 的属主 / 标签 / `run-as head`、`restorecon -n -v`）
 - 日期：2026-12-03
 - 本次没有改方案；没有运行 Gradle 或测试，只做了只读代码 / 文档核对和只读 `adb`（`su -c id/ls`、`run-as head`、`restorecon -n`），没有修改设备
 

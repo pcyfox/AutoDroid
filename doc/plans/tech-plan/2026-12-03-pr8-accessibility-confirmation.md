@@ -1,6 +1,6 @@
 # AutoDroid 无障碍三项确认 Tech Plan
 
-- Requirement：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 8 — 无障碍三项确认」，以及正文的「进程与线程」「模块」「总体结构」「首次使用检查」「屏幕模型」「数据存放、保留与删除」「API / 接口」；Key Decisions 3、4、21；上游为 `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- Requirement：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 8 — 无障碍三项确认」，以及正文的「进程与线程」「模块」「总体结构」「首次使用检查」「屏幕模型」「数据存放、保留与删除」「API / 接口」；Key Decisions 3、4、21；上游为 `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
 - Owner：待定
 - Related Coding Plans：无（本 Plan 合并关键实现）
 

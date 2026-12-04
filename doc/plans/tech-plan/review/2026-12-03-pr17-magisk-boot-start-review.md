@@ -1,7 +1,7 @@
 # PR17 Magisk 开机拉起 Tech Plan 评审
 
 - 评审对象：`doc/plans/tech-plan/2026-12-03-pr17-magisk-boot-start.md`
-- 对照：`doc/AutoDroid-应用架构.md` 的「PR Plan / PR 17」「首次使用检查」「数据存放、保留与删除」「失败语义」的停止控制表、「安全与隐私」「可观察性」「交付与回滚」「与本机现状的边界」、Key Decisions 17、18 和 R12；`2026-12-02-pr1-minimal-project.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr15-floating-ball.md`、`2026-12-03-pr16-push-to-talk-tts.md`；当前 `AndroidManifest.xml`、`AutoDroidApp.kt`、`DeviceProbe.kt`、`RootShell.kt`、`OperationLog.kt`；Pixel 8 的只读 `getprop`、`dumpsys user`、`dumpsys trust`、`dumpsys package`、`appops get`、`am help`、`ls -lZ`；AOSP 的 `ActiveServices.java`、`ActivityManager.java`、`ActivityManagerShellCommand.java`
+- 对照：`doc/架构/V1.0/AutoDroid-应用架构.md` 的「PR Plan / PR 17」「首次使用检查」「数据存放、保留与删除」「失败语义」的停止控制表、「安全与隐私」「可观察性」「交付与回滚」「与本机现状的边界」、Key Decisions 17、18 和 R12；`2026-12-02-pr1-minimal-project.md`、`2026-12-03-pr13-tool-gateway-cloud-loop.md`、`2026-12-03-pr15-floating-ball.md`、`2026-12-03-pr16-push-to-talk-tts.md`；当前 `AndroidManifest.xml`、`AutoDroidApp.kt`、`DeviceProbe.kt`、`RootShell.kt`、`OperationLog.kt`；Pixel 8 的只读 `getprop`、`dumpsys user`、`dumpsys trust`、`dumpsys package`、`appops get`、`am help`、`ls -lZ`；AOSP 的 `ActiveServices.java`、`ActivityManager.java`、`ActivityManagerShellCommand.java`
 - 日期：2026-12-03
 - 本次没有改方案；只做了只读源码、AOSP 和设备核对，没有安装/卸载、没有运行改状态的 `am` / `appops` / `pm` 命令、没有重启、没有运行 Gradle 或测试。
 
