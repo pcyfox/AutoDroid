@@ -104,7 +104,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## 文档
 
-- [AutoDroid 应用整体架构](doc/AutoDroid-应用架构.md)：进程、模块、状态机、停止原因、工具协议和 PR Plan 的准绳
-- [初步设计](doc/Pixel%208%20+%20Magisk%20+%20DeepSeek%20系统级AI助手-初步设计.md)
-- [可行性评估](doc/Pixel%208%20+%20Magisk%20+%20DeepSeek%20系统级AI助手-可行性评估.md)
+- [AutoDroid 应用整体架构](doc/架构/V1.0/AutoDroid-应用架构.md)：进程、模块、状态机、停止原因、工具协议和 PR Plan 的准绳
+- [初步设计](doc/设计/V1.0/Pixel%208%20+%20Magisk%20+%20DeepSeek%20系统级AI助手-初步设计.md)
+- [可行性评估](doc/设计/V1.0/Pixel%208%20+%20Magisk%20+%20DeepSeek%20系统级AI助手-可行性评估.md)
 - [每个 PR 的 Tech Plan](doc/plans/tech-plan/) 与 [评审记录](doc/plans/tech-plan/review/)

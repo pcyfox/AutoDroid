@@ -10,8 +10,8 @@
 - 目标设备：个人 Pixel 8（shiba），Android 17 / SDK 37，构建 `CP3A.261005.005`。单用户、单设备。不是多租户服务，没有账号体系。
 - 仓库现状：已有 Gradle 工程、`com.autodroid.assistant` 的最小应用、进程内 root shell、设备探针、本机日志、停止标志和删除本机数据。PR1–PR3 已提交；应用已在目标设备上安装并跑过单元测试和设备测试。本文是要按它继续实现的架构，不是可行性备忘录。
 - 约束来源：
-  - `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`（已收敛方案，架构服从它）
-  - `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-可行性评估.md`（测量和否决理由）
+  - `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`（已收敛方案，架构服从它）
+  - `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-可行性评估.md`（测量和否决理由）
 
 工期按一名熟悉 Android 和 root 的开发者估计：第一档 8–12 个工作日，第二档在第一档完成之后 2–3 周，第三档在第二档完成之后 6–8 周。第一档长于评估里的 3–5 天，因为这里不是可抛弃脚本。三档是同一套进程、同一套状态机、同一套日志和停止语义的切片。前一档的完成标准没达到，不开始下一档。
 
@@ -1020,8 +1020,8 @@ data class VerifiedCommand(
 
 仓库内已确认文档：
 
-- `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
-- `doc/Pixel 8 + Magisk + DeepSeek 系统级AI助手-可行性评估.md`
+- `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-初步设计.md`
+- `doc/设计/V1.0/Pixel 8 + Magisk + DeepSeek 系统级AI助手-可行性评估.md`
 
 官方文档：
 
